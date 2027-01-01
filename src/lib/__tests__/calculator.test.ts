@@ -420,6 +420,14 @@ describe("Block Calculator2", () => {
     const got = handsToString(c.calc(new Tile(TYPE.M, 5, [OP.TSUMO])));
     expect(got).toStrictEqual(want);
   });
+  test("5 が 3 枚あって赤を含むと、赤を頭に使う形と面子に使う形の両方を返す", () => {
+    const h = new Hand("456p789p123s5567s,tr5s");
+    const got = handsToString(new BlockCalculator(h).calc(h.drawn!));
+    expect(got).toStrictEqual([
+      ["tr55s", "456p", "789p", "123s", "567s"],
+      ["55s", "456p", "789p", "123s", "tr567s"],
+    ]);
+  });
   test("暗黙的なロンの対応", () => {
     const h = new Hand("44r5566m, 123s, 123p, 11z");
     const want = [["11z", "456m", "4vr56m", "123p", "123s"]];
@@ -709,6 +717,14 @@ describe("PointCalculator/yaku and fu", () => {
             { han: 2, name: "赤ドラ" },
           ],
         },
+        // 赤を頭に使わない形。[5t5s, 34r5s, 678s]
+        {
+          fu: 24,
+          yakus: [
+            { han: 1, name: "門前清自摸和" },
+            { han: 2, name: "赤ドラ" },
+          ],
+        },
       ],
     },
   ];
@@ -771,6 +787,25 @@ describe("PointCalculator/calc", () => {
     expect(!!got).toEqual(true);
     expect((got as WinResult).han).toBe(7);
     expect((got as WinResult).points).toBe(18000);
+  });
+  test("赤 5 でツモった両面は、赤を頭に使う単騎の形より平和を優先する", () => {
+    // 55s67s で 58s 待ち、r5s ツモ。[5r5s, 567s] の単騎と [55s, r567s] の両面の両方に読める
+    const h = new Hand("456p789p123s5567s,tr5s");
+    const cfg: BoardContext = {
+      doraIndicators: [new Tile(TYPE.S, 8)],
+      myWind: WIND.E,
+      round: ROUND.E1,
+      enableRoundUpMangan: true,
+      winBy: { type: "tsumo" },
+    };
+    const hands = new BlockCalculator(h).calc(h.drawn!);
+    const got = new PointCalculator(h, cfg).calc(...hands) as WinResult;
+    expect(got.yakus.map((v) => v.name)).toEqual([
+      "門前清自摸和",
+      "平和",
+      "赤ドラ",
+    ]);
+    expect(got.fu).toBe(20);
   });
   test("round up 8000", () => {
     const input = "123m123s123p789p5ss,t5s";

@@ -1,6 +1,6 @@
 {
     "name": "@konoui/mjimage",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "description": "Generates Mahjong tiles in SVG format.",
     "author": "konoui",
     "license": "MIT",

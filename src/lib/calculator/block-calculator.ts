@@ -121,20 +121,23 @@ export const decomposeStandard = (
   let ret: readonly (readonly Block[])[] = [];
   for (const [t, n] of forHand()) {
     if (w.get(t, n) >= 2) {
-      const toDec = new Array(2).fill(new Tile(t, n));
+      const tile = new Tile(t, n);
+      const heads = [[tile, tile]];
       // OP.RED をつけないと、最後の（面子の） dec で RED が消費される。
-      // e.g. 5s が 3枚あり、頭で 5s を2枚消費すると、allBlockCombinations() で r5s と 5s のパータンを計算できなくなる。
-      // 明示的に OP.RED を頭で消費するようにする。
+      // 5 が 3 枚以上あると、赤を頭に使う形と面子に使う形の両方があり、あがり牌が 5 や r5 のとき待ちの形が変わる。
+      // e.g. 55r567s は、[55s, r567s] と [5r5s, 567s] になる。r5s であがれば前者は両面、後者は単騎になる。
       if (n == 5 && w.get(t, 0) > 0 && w.get(t, n) >= 3) {
-        toDec[1] = new Tile(t, n, [OP.RED]);
+        heads.unshift([tile, new Tile(t, n, [OP.RED])]);
       }
       // 1. calc all cases without two pairs
       // 2. remove non five blocks
       // 3. add two pairs to the head
-      const v = w.without(toDec, (tiles) =>
-        allBlockCombinations(w, called)
-          .filter((arr) => arr.length == 4)
-          .map((arr) => [new BlockPair(tiles[0], tiles[1]), ...arr]),
+      const v = heads.flatMap((head) =>
+        w.without(head, (tiles) =>
+          allBlockCombinations(w, called)
+            .filter((arr) => arr.length == 4)
+            .map((arr) => [new BlockPair(tiles[0], tiles[1]), ...arr]),
+        ),
       );
       ret = [...ret, ...v];
     }
