@@ -11,19 +11,16 @@ const args = yargs(hideBin(process.argv))
     inputFile: {
       type: "string",
       describe: "input file path",
-      demandOption: true,
       default: "",
     },
     input: {
       type: "string",
       describe: "raw input",
-      demandOption: true,
       default: "",
     },
     outputFile: {
       type: "string",
       describe: "output svg to the specified file",
-      demandOption: true,
       default: "",
     },
   })

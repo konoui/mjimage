@@ -1,5 +1,6 @@
 import { OP, TYPE, WIND } from "../core/constants";
-import { Tile, createWindMap } from "../core";
+import { Tile, WindMap, createWindMap } from "../core";
+import { forHand } from "../calculator";
 import { Rand, shuffle } from "./managers";
 
 export interface IWall {
@@ -11,12 +12,7 @@ export interface IWall {
   canKan: boolean;
   canDraw: boolean;
   export(): WallProps;
-  initialHands(): {
-    readonly [WIND.E]: string;
-    readonly [WIND.S]: string;
-    readonly [WIND.W]: string;
-    readonly [WIND.N]: string;
-  };
+  initialHands(): Readonly<WindMap<string>>;
 }
 
 export interface WallProps {
@@ -26,6 +22,20 @@ export interface WallProps {
   doraIndicators: string[];
   hiddenDoraIndicators: string[];
 }
+
+/** 136 枚すべて（赤 5 を 1 枚ずつ含む）。並びは牌種ごとに 1 組ずつ 4 回。 */
+export const allTiles = (): string[] => {
+  const tiles: string[] = [];
+  for (const t of Object.values(TYPE)) {
+    if (t == TYPE.BACK) continue;
+    for (let i = 0; i < 4; i++)
+      for (const [, n] of forHand({ filterBy: [t] })) {
+        const isRed = t != TYPE.Z && n == 5 && i == 3;
+        tiles.push(new Tile(t, n, isRed ? [OP.RED] : []).toString());
+      }
+  }
+  return tiles;
+};
 
 export class Wall {
   // テストの台本つき山（`__tests__/utils`）が並べ替えられるように protected。
@@ -99,22 +109,8 @@ export class Wall {
     if (backup != null) {
       this.walls = Wall.clone(backup);
       return;
-    } else {
-      for (let t of Object.values(TYPE)) {
-        if (t == TYPE.BACK) continue;
-        const values =
-          t == TYPE.Z ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6, 7, 8, 9];
-        for (let i = 0; i < 4; i++) {
-          for (let n of values) {
-            let tile = new Tile(t, n);
-            if (t != TYPE.Z && i == 3 && n == 5)
-              tile = tile.clone({ add: OP.RED });
-            this.walls.drawable.push(tile.toString());
-          }
-        }
-      }
-      shuffle(this.walls.drawable, this.rand);
     }
+    this.walls.drawable = shuffle(allTiles(), this.rand);
 
     // 王牌 14 枚の内訳。カンは 4 回まで＝表ドラは最初の 1 枚と合わせて 5 枚要る。
     for (let i = 0; i < 14; i++) {

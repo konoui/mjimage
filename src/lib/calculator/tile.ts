@@ -1,32 +1,31 @@
-import { TILE_NUMBERS, TYPE, Type, Tile } from "../core";
+import { TERMINAL_NUMBERS, TILE_NUMBERS, TYPE, Type, Tile } from "../core";
 
 /** 牌種と数字の組。forHand が返す並びの要素。 */
 type TileKey = readonly [Type, number];
 
-const ALL_TYPES: readonly Type[] = Object.values(TYPE);
-
-const buildKeys = (
-  types: readonly Type[],
-  skipBack: boolean,
-): readonly TileKey[] => {
-  const keys: TileKey[] = [];
-  for (const t of types) {
-    if (skipBack && t == TYPE.BACK) continue;
-    for (const n of TILE_NUMBERS[t]) {
+const buildKeys = (types: readonly Type[]): readonly TileKey[] =>
+  types.flatMap((t) =>
+    TILE_NUMBERS[t]
       // 数牌の 0 は赤 5 の別名なので、数字としては回さない
-      if (n == 0 && t != TYPE.BACK) continue;
-      keys.push([t, n]);
-    }
-  }
-  return keys;
-};
+      .filter((n) => n != 0 || t == TYPE.BACK)
+      .map((n) => [t, n] as const),
+  );
 
-// 並びは牌種の組み合わせだけで決まるので、初回に作って使い回す。
-// 探索の内側から何度も呼ばれるため、呼び出しごとに作り直さない。
-const ALL_KEYS = buildKeys(ALL_TYPES, false);
-const ALL_KEYS_NO_BACK = buildKeys(ALL_TYPES, true);
-const SINGLE_TYPE_KEYS = new Map<Type, readonly TileKey[]>(
-  ALL_TYPES.map((t) => [t, buildKeys([t], false)]),
+// 探索の内側から何度も呼ばれるため、呼び出しごとに作り直さず使い回す。
+const ALL_KEYS = buildKeys(Object.values(TYPE));
+const ALL_KEYS_NO_BACK = ALL_KEYS.filter(([t]) => t != TYPE.BACK);
+
+/** 老頭牌（数牌の 1・9）なら true を返す。数字だけを見ると 1z（東）も含んでしまう。 */
+export const isTerminal = (v: { readonly t: Type; readonly n: number }) =>
+  v.t != TYPE.Z && TERMINAL_NUMBERS.includes(v.n);
+
+/** 么九牌（老頭牌と字牌）なら true を返す。 */
+export const isOrphan = (v: { readonly t: Type; readonly n: number }) =>
+  v.t == TYPE.Z || isTerminal(v);
+
+/** 么九牌の 13 種。 */
+export const ORPHAN_KEYS: readonly TileKey[] = ALL_KEYS_NO_BACK.filter(
+  ([t, n]) => isOrphan({ t, n }),
 );
 
 /**
@@ -37,21 +36,11 @@ export const forHand = (options?: {
   skipBack?: boolean;
   filterBy?: readonly Type[];
 }): readonly TileKey[] => {
-  const filterBy = options?.filterBy;
-  const skipBack = options?.skipBack ?? false;
-
-  if (filterBy == null || filterBy.length == 0)
-    return skipBack ? ALL_KEYS_NO_BACK : ALL_KEYS;
-
-  if (filterBy.length == 1) {
-    const t = filterBy[0];
-    if (skipBack && t == TYPE.BACK) return [];
-    return SINGLE_TYPE_KEYS.get(t) ?? buildKeys([t], skipBack);
-  }
-
-  // 複数の牌種を指定するのは外から牌種を絞る場合だけで、探索の内側からは呼ばれない。
-  // 並びは指定した順に従うので、作り置きはせずその場で組み立てる。
-  return buildKeys(filterBy, skipBack);
+  const keys = options?.skipBack ? ALL_KEYS_NO_BACK : ALL_KEYS;
+  const filterBy = options?.filterBy ?? [];
+  if (filterBy.length == 0) return keys;
+  // 並びは指定した順に従う。牌種を絞るのは外からの指定だけで、探索の内側からは呼ばれない。
+  return filterBy.flatMap((t) => keys.filter(([k]) => k == t));
 };
 
 /**

@@ -7,8 +7,8 @@ import {
   deserializeWinResult,
   serializeWinResult,
 } from "../calculator";
-import { BLOCK, ROUND, WIND } from "../core/constants";
-import { Tile } from "../core";
+import { BLOCK, OP, ROUND, TYPE, WIND } from "../core/constants";
+import { Block, Tile } from "../core";
 
 /**
  * 鳴きと赤ドラを含むあがりを作る。
@@ -55,6 +55,33 @@ describe("WinResult のシリアライズ", () => {
       "234p",
       "-345s",
     ]);
+  });
+
+  // 九蓮宝燈だけは手牌 14 枚が 1 ブロックのままなので、あがり牌の印が手牌に付く。
+  test.each([
+    { name: "ツモ", op: OP.TSUMO, winBy: { type: "tsumo" } },
+    { name: "ロン", op: OP.RON, winBy: { type: "ron", from: WIND.E } },
+  ] as const)("九蓮宝燈の$nameも往復できる", ({ op, winBy }) => {
+    const hand = new Hand("11123455678999m");
+    const win = new PointCalculator(hand, {
+      doraIndicators: [],
+      round: ROUND.E1,
+      myWind: WIND.S,
+      winBy,
+    }).calc(...new BlockCalculator(hand).calc(new Tile(TYPE.M, 5, [op])));
+    if (win === false) throw new Error("expected a win result");
+
+    const want = serializeWinResult(win);
+    const got = deserializeWinResult(want);
+    expect(got.hand.map((b) => b.type)).toStrictEqual([BLOCK.HAND]);
+    expect(serializeWinResult(got)).toStrictEqual(want);
+  });
+
+  test("手牌と宣言された鳴きブロックは、あがり牌の印があっても弾く", () => {
+    for (const tiles of ["-123m", "-12t3m"])
+      expect(() => Block.deserialize({ tiles, type: BLOCK.HAND })).toThrow(
+        /expected type hand/,
+      );
   });
 
   test("盤面の牌は Tile に戻る", () => {

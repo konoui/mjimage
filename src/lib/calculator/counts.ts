@@ -4,7 +4,7 @@ import type { Hand } from "./hand";
 
 /**
  * 牌の種類ごとの枚数。添字が牌の数字で、0 は赤牌の枚数を表す。
- * 裏牌は数字を持たないので、この形には入れない（TileStore.back / Counts.back）。
+ * 裏牌は数字を持たないので、この形には入れない（TileStore.back / MutableCounts.back）。
  */
 export interface TileCounts {
   [TYPE.M]: number[];
@@ -48,37 +48,13 @@ export const cloneTileCounts = (counts: TileCountsView): TileCounts => ({
 });
 
 /**
- * 手牌の枚数表。探索の入力となる値。
- *
- * 計算器はこの値だけを見て探索する。手牌そのものには触れないため、
- * 計算が手牌を壊すことも、計算の途中経過が呼び出し側から観測できることもない。
- */
-export interface Counts {
-  readonly tiles: TileCountsView;
-  /** 裏牌の枚数。牌の種類が分からないので数字ごとには持たない。 */
-  readonly back: number;
-  /** 晒した面子の数。 */
-  readonly called: number;
-}
-
-/**
- * 手牌から枚数表の写しを取る。
- */
-export const countsOf = (hand: Hand): Counts => {
-  const tiles = emptyTileCounts();
-  for (const t of COUNTED_TYPES) {
-    const counts = tiles[t];
-    // 添字 0（赤牌の枚数）も含めて写す
-    for (let n = 0; n < counts.length; n++) counts[n] = hand.get(t, n);
-  }
-  return { tiles, back: hand.get(TYPE.BACK, 0), called: hand.called.length };
-};
-
-/**
  * 枚数表が表す牌の配列を返す。
  * 赤牌の枚数は 5 の枚数の内訳なので、その分だけ 5 を赤牌に置き換える。
  */
-export const tilesOf = (counts: Omit<Counts, "called">): Tile[] => {
+export const tilesOf = (counts: {
+  readonly tiles: TileCountsView;
+  readonly back: number;
+}): Tile[] => {
   const tiles: Tile[] = [];
   for (const [t, n] of forHand()) {
     let count = t == TYPE.BACK ? counts.back : counts.tiles[t][n];
@@ -222,24 +198,26 @@ export class TileStore {
  * 探索が専有する作業用の枚数表。
  *
  * 探索は牌を抜き差ししながら進むが、書き換えるのはこの写しだけで、
- * 元の手牌にも Counts にも影響しない。
+ * 元の手牌には影響しない。
  * 抜き差しは without / with で必ず対にするため、呼び出しの前後で内容は変わらない。
  */
-export class MutableCounts implements Counts {
-  private readonly store: TileStore;
-  readonly called: number;
+export class MutableCounts {
+  private constructor(
+    private readonly store: TileStore,
+    /** 晒した面子の数。 */
+    readonly called: number,
+  ) {}
 
-  private constructor(counts: Counts) {
-    this.store = new TileStore(cloneTileCounts(counts.tiles), counts.back);
-    this.called = counts.called;
-  }
-
-  static from(counts: Counts) {
-    return new MutableCounts(counts);
-  }
-
+  /** 手牌から枚数表の写しを取る。 */
   static of(hand: Hand) {
-    return new MutableCounts(countsOf(hand));
+    const tiles = emptyTileCounts();
+    for (const t of COUNTED_TYPES) {
+      const counts = tiles[t];
+      // 添字 0（赤牌の枚数）も含めて写す
+      for (let n = 0; n < counts.length; n++) counts[n] = hand.get(t, n);
+    }
+    const store = new TileStore(tiles, hand.get(TYPE.BACK, 0));
+    return new MutableCounts(store, hand.called.length);
   }
 
   get tiles(): TileCountsView {

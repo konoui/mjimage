@@ -413,6 +413,24 @@ describe("立直の宣言牌のロン", () => {
   });
 });
 
+// 和了は直列化した控えから復元して精算するので、復元できない形だと対局が止まる。
+describe("九蓮宝燈のツモ", () => {
+  test("局が終わり、点数が動く", () => {
+    const { c, players } = createScenario({
+      wall: { hands: { "1z": "1112345678999m" }, draws: ["5m"] },
+    });
+    players[0].mDrawHandlers.unshift((e, p) => {
+      if (!e.choices.TSUMO) return false;
+      p.eventHandler.emit(e);
+      return true;
+    });
+
+    c.actor.start();
+    stepUntil(c, () => c.actor.getSnapshot().status == "done");
+    expect(c.scoreManager.summary[players[0].id]).toBe(25000 + 48000);
+  });
+});
+
 /**
  * 立直後のフリテンのシナリオ。
  *

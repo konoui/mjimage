@@ -4,7 +4,6 @@ import {
   BlockAnKan,
   BlockHand,
   BlockType,
-  TILE_NUMBERS,
   TYPE,
   OP,
   BLOCK,
@@ -200,8 +199,7 @@ class BaseHelper {
   createRotate90Image(
     tile: Tile,
     x: number,
-    y: number,
-    adjustY: boolean = false
+    y: number
   ) {
     const img = this.createImage(tile, 0, 0);
 
@@ -209,10 +207,10 @@ class BaseHelper {
     const centerX = size.baseWidth / 2;
     const centerY = size.baseHeight / 2;
     const translatedX = x + this.getHorizontalTileYOffset(tile);
-    const translatedY = adjustY ? y - this.getHorizontalTileYOffset(tile) : y;
-    const g = new G();
-    g.add(img).translate(translatedX, translatedY).rotate(90, centerX, centerY);
-    return g;
+    return new G()
+      .add(img)
+      .translate(translatedX, y)
+      .rotate(90, centerX, centerY);
   }
 
   createStick(v: 100 | 1000) {
@@ -242,15 +240,21 @@ export class ImageHelper extends BaseHelper {
   readonly blockMargin =
     TILE_CONTEXT.WIDTH * TILE_CONTEXT.BLOCK_MARGIN_SCALE * this.scale;
   /**
-   * 牌を横に並べたブロックの SVG 要素を作る。
+   * 牌を横に並べた SVG 要素を作る。HORIZONTAL の付いた牌は横に倒す。
    * 捨て牌・手牌・鳴いたブロックはどれもこの並べ方になる。
-   *
-   * 鳴いたブロックは横向きの牌を 1 枚以上持つ。ブロックの構築時には検証されないので、
-   * requireHorizontal を指定して描く前に弾く。
    */
-  createBlockRow(block: Block, options?: { requireHorizontal?: boolean }) {
-    if (options?.requireHorizontal) this.assertHasHorizontal(block);
-    return this.createHorizontalBlock(block.tiles);
+  createRow(tiles: readonly Tile[]) {
+    let pos = 0;
+    const g = new G();
+
+    for (const t of tiles) {
+      const img = t.has(OP.HORIZONTAL)
+        ? this.createRotate90Image(t, pos, this.getHorizontalTileYOffset(t))
+        : this.createImage(t, pos, 0);
+      g.add(img);
+      pos += this.tileSize(t).width;
+    }
+    return g;
   }
 
   /**
@@ -275,8 +279,10 @@ export class ImageHelper extends BaseHelper {
         const upperTile = block.tiles[lastIdx];
 
         const size = this.tileSize(baseTile);
-        const baseImg = this.createRotate90Image(baseTile, 0, 0, true);
-        const upImg = this.createRotate90Image(upperTile, 0, size.height, true);
+        // 回転で生じる上の隙間を詰め、2 枚をブロックの上端から積む。
+        const y = -this.getHorizontalTileYOffset(baseTile);
+        const baseImg = this.createRotate90Image(baseTile, 0, y);
+        const upImg = this.createRotate90Image(upperTile, 0, y + size.height);
         g.add(new G().translate(pos, 0).add(baseImg).add(upImg));
         pos += size.width;
         continue;
@@ -291,80 +297,14 @@ export class ImageHelper extends BaseHelper {
   }
 
   /**
-   * 暗槓のブロックから SVG 要素を作る。
-   */
-  createBlockAnKan(block: BlockAnKan) {
-    return this.createHorizontalBlock(block.tilesWithBack);
-  }
-
-  /**
-   * ドラのブロックを作成する。
-   * enableText が true の場合、オペレータは削除された状態で渡す必要がある。
-   */
-  createBlockDora(block: Block, enableText = true) {
-    return this.createBlockSingleText(block, "(ドラ)", enableText);
-  }
-
-  /**
-   * ツモのブロックを作成する。
-   * enableText が true の場合、オペレータは削除された状態で渡す必要がある。
-   */
-  createBlockTsumo(block: Block, enableText = true) {
-    return this.createBlockSingleText(block, "(ツモ)", enableText);
-  }
-
-  protected createBlockSingleText(
-    block: Block,
-    text: string,
-    enableText = true
-  ) {
-    const g = new G();
-    const img =
-      enableText === false
-        ? this.createImage(block.tiles[0], 0, 0)
-        : this.createTextImage(block.tiles[0], 0, 0, text);
-    g.add(img);
-    return g;
-  }
-
-  /**
-   * HORIZONTAL Operator があった場合は、牌を横にし SVG 要素を作る。
-   * オペレーターの存在は検証されない。
-   */
-  protected createHorizontalBlock(tiles: readonly Tile[]) {
-    let pos = 0;
-    const g = new G();
-
-    for (const t of tiles) {
-      const size = this.tileSize(t);
-      let img;
-      if (t.has(OP.HORIZONTAL)) {
-        const y = this.getHorizontalTileYOffset(t);
-        img = this.createRotate90Image(t, pos, y);
-      } else img = this.createImage(t, pos, 0);
-      g.add(img);
-      pos += size.width;
-    }
-    return g;
-  }
-
-  /**
    * 横向きの牌の位置を返す。無ければ例外を投げる。
    */
-  protected findHorizontalIndex(block: Block) {
+  findHorizontalIndex(block: Block) {
     const idx = block.tiles.findIndex((d) => d.has(OP.HORIZONTAL));
     if (idx < 0) {
       throw new Error(`unable to find horizontal operator in block: ${block}`);
     }
     return idx;
-  }
-
-  /**
-   * 鳴いたブロックに横向きの牌があることを確かめる。
-   * 位置は使わないが、無い入力は描かずに弾く（BlockPon などの構築時には検証されない）。
-   */
-  protected assertHasHorizontal(block: Block) {
-    this.findHorizontalIndex(block);
   }
 }
 
@@ -386,10 +326,17 @@ const buildAnnotated = (
   h: ImageHelper,
   enabled: boolean,
   op: Operator,
-  create: (block: Block, enabled: boolean) => G
+  text: string
 ): BuiltFragment => {
-  const block = enabled ? b : new BlockHand([b.tiles[0].clone({ remove: op })]);
-  return sized(h, block, create(block, enabled));
+  const tile = b.tiles[0];
+  if (enabled)
+    return sized(h, b, new G().add(h.createTextImage(tile, 0, 0, text)));
+  const plain = tile.clone({ remove: op });
+  return sized(
+    h,
+    new BlockHand([plain]),
+    new G().add(h.createImage(plain, 0, 0))
+  );
 };
 
 /**
@@ -401,35 +348,38 @@ const unsupported: BlockRenderer = (b) => {
 
 type BlockRenderer = (b: Block, h: ImageHelper) => BuiltFragment;
 
+const row: BlockRenderer = (b, h) => sized(h, b, h.createRow(b.tiles));
+
+/**
+ * 鳴いたブロックは横向きの牌を 1 枚以上持つ。
+ * ブロックの構築時には検証されないので、無いものは描く前に弾く。
+ */
+const calledRow: BlockRenderer = (b, h) => {
+  h.findHorizontalIndex(b);
+  return row(b, h);
+};
+
 /**
  * ブロック種別ごとの描き方。
  * 種別を足したときに直すのはこの表だけで済むよう、全種別を必ず埋める
  * （Record なので、BLOCK に値を足すとここが型エラーになる）。
  */
 const BLOCK_RENDERERS: Record<BlockType, BlockRenderer> = {
-  // 鳴いたブロックは横向きの牌を要求する。
-  [BLOCK.PON]: (b, h) =>
-    sized(h, b, h.createBlockRow(b, { requireHorizontal: true })),
-  [BLOCK.CHI]: (b, h) =>
-    sized(h, b, h.createBlockRow(b, { requireHorizontal: true })),
+  [BLOCK.PON]: calledRow,
+  [BLOCK.CHI]: calledRow,
   [BLOCK.AN_KAN]: (b, h) => {
     // 裏返しの牌を含む並びは BlockAnKan だけが知っている。
     assert(b instanceof BlockAnKan, `an-kan block is not a BlockAnKan: ${b}`);
-    return sized(h, b, h.createBlockAnKan(b));
+    return sized(h, b, h.createRow(b.tilesWithBack));
   },
   [BLOCK.SHO_KAN]: (b, h) => sized(h, b, h.createBlockShoKan(b)),
-  [BLOCK.DAI_KAN]: (b, h) =>
-    sized(h, b, h.createBlockRow(b, { requireHorizontal: true })),
-  [BLOCK.HAND]: (b, h) => sized(h, b, h.createBlockRow(b)),
-  [BLOCK.IMAGE_DISCARD]: (b, h) => sized(h, b, h.createBlockRow(b)),
+  [BLOCK.DAI_KAN]: calledRow,
+  [BLOCK.HAND]: row,
+  [BLOCK.IMAGE_DISCARD]: row,
   [BLOCK.IMAGE_DORA]: (b, h) =>
-    buildAnnotated(b, h, h.enableDoraText, OP.IMAGE_DORA, (block, enabled) =>
-      h.createBlockDora(block, enabled)
-    ),
+    buildAnnotated(b, h, h.enableDoraText, OP.IMAGE_DORA, "(ドラ)"),
   [BLOCK.TSUMO]: (b, h) =>
-    buildAnnotated(b, h, h.enableTsumoText, OP.TSUMO, (block, enabled) =>
-      h.createBlockTsumo(block, enabled)
-    ),
+    buildAnnotated(b, h, h.enableTsumoText, OP.TSUMO, "(ツモ)"),
   // 計算の過程でだけ現れる種別。入力の記法では書けないので描き方も無い。
   [BLOCK.PAIR]: unsupported,
   [BLOCK.ISOLATED]: unsupported,
@@ -442,7 +392,7 @@ const BLOCK_RENDERERS: Record<BlockType, BlockRenderer> = {
       throw new Error(
         `found an unknown block with operator tiles. block: ${b}, type: ${b.type}`
       );
-    return sized(h, b, h.createBlockRow(b));
+    return row(b, h);
   },
 };
 
@@ -521,45 +471,18 @@ export const buildHand = (
 };
 
 /**
- * 画像として存在しうる ID の一覧。入力の検証と同じ値域定義を使う。
- * 牌のほかに供託棒も symbol として参照されるので、両方を含める。
- * 落ちると卓から供託棒だけが消えるため、optimizeSVG の対象と揃える。
- */
-const getValidIDs = () => {
-  const tiles = Object.values(TYPE).flatMap((t) =>
-    TILE_NUMBERS[t].map((v) => BaseHelper.buildID(new Tile(t, v)))
-  );
-  return [...tiles, BaseHelper.buildID(100), BaseHelper.buildID(1000)];
-};
-
-const findUsedIDs = (draw: Svg) => {
-  const validIDs = getValidIDs();
-  const usedIDs: string[] = [];
-  draw.each((idx, children) => {
-    const node = children[idx];
-    if (node instanceof Use) {
-      // https://github.com/svgdotjs/svg.js/blob/3.2.0/src/elements/Use.js#L14
-      const hrefAttr: string = node.attr("href");
-      const id = hrefAttr.substring(1);
-      if (validIDs.includes(id)) usedIDs.push(id);
-    }
-  }, true);
-  return usedIDs;
-};
-
-/**
  * SVG スプライトにおいて、使用していない牌の Symbol 要素を削除する（参照している牌の SVG 要素のみを残す）。
  * SVG に Symbol として麻雀牌の SVG 要素を読み込んでおり、Use を使用して麻雀牌の SVG 要素を参照していることが前提となる。
  */
 export const optimizeSVG = (draw: Svg) => {
-  const validIDs = getValidIDs();
-  const usedIDs = findUsedIDs(draw);
+  const usedIDs = new Set<string>();
   draw.each((idx, children) => {
     const node = children[idx];
-    if (node instanceof Symbol) {
-      const isUsed =
-        validIDs.includes(node.id()) && usedIDs.includes(node.id());
-      if (!isUsed) node.remove();
-    }
+    // href は "#" + symbol の id
+    if (node instanceof Use) usedIDs.add(node.attr("href").substring(1));
+  }, true);
+  draw.each((idx, children) => {
+    const node = children[idx];
+    if (node instanceof Symbol && !usedIDs.has(node.id())) node.remove();
   }, true);
 };

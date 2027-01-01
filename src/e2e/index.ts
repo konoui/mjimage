@@ -1,5 +1,4 @@
-import { Controller, createLocalGame } from "./../lib/controller";
-import { Replayer } from "../lib/controller/replay";
+import { createLocalGame, Replayer } from "../lib/controller";
 import { loadGames, storeGame } from "./fixtures";
 
 const type = process.argv[2];
@@ -25,11 +24,11 @@ if (type == "game" || type == "single") {
   for (let i = 0; i < count; i++) {
     console.debug(`${type}(${i})===`);
     const { c } = createLocalGame();
-    const starter = factory(c, type);
     // 状態機械が拾った例外はここにしか出てこない（start() が投げるのは状態の不一致）。
-    logError(c);
+    c.actor.subscribe({ error: (err) => console.error("Error", err) });
     try {
-      starter();
+      if (type == "single") c.start();
+      else c.startGame();
     } catch (e) {
       console.error("Error", e);
       // 保存は start() から戻ったあとに行う。状態機械のエラー購読の中では、
@@ -38,13 +37,4 @@ if (type == "game" || type == "single") {
       process.exit(1);
     }
   }
-}
-
-function factory(c: Controller, type: "single" | "game") {
-  if (type == "single") return () => c.start();
-  else return () => c.startGame();
-}
-
-function logError(c: Controller) {
-  c.actor.subscribe({ error: (err) => console.error("Error", err) });
 }

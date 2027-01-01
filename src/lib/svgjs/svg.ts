@@ -123,10 +123,8 @@ export abstract class Mark extends SvgNode {
 }
 
 export class Image extends Mark {
-  attrs: Attrs & { href?: string } = {};
-  constructor(url?: string) {
+  constructor() {
     super("image");
-    this.attrs = { ...this.attrs, href: url };
   }
   load(url: string) {
     this.attrs.href = url;
@@ -135,23 +133,16 @@ export class Image extends Mark {
 }
 
 export class Use extends Mark {
-  attrs: Attrs & { href?: string } = {};
-  constructor(id?: string) {
+  constructor() {
     super("use");
-    this.attrs = { ...this.attrs, href: this.make(id) };
   }
   use(id: string) {
     this.attrs.href = `#${id}`;
     return this;
   }
-  private make(id?: string) {
-    if (id == null) return id;
-    return `#${id}`;
-  }
 }
 
 export class Rect extends Mark {
-  attrs: Attrs & { stroke?: string; fill?: string } = {};
   constructor() {
     super("rect");
   }
@@ -166,11 +157,9 @@ export class Rect extends Mark {
 }
 
 export class Text extends Mark {
-  private _text: string = "";
-  constructor(text = "") {
+  private _text = "";
+  constructor() {
     super("text");
-    this._text = text;
-    this.attrs = {};
   }
   plain(text: string) {
     this._text = text;
@@ -255,9 +244,8 @@ export class G extends Container {
     const matrixes = [this.translateMatrix, this.rotateMatrix].filter(
       (v) => v != null
     );
-    return matrixes.length == 0
-      ? super.left()
-      : super.left(serializeGMatrix(compose(matrixes)));
+    if (matrixes.length == 0) return super.left();
+    return super.left(serializeGMatrix(compose(matrixes)));
   }
 }
 
@@ -274,7 +262,7 @@ export class Svg extends Container {
   private viewBox:
     | { x: number; y: number; width: number; height: number }
     | undefined;
-  // Mark.left() を使わず自前で組み立てるため、属性の種類を増やしたらここにも足す。
+  // SvgNode.left() を使わず自前で組み立てるため、属性の種類を増やしたらここにも足す。
   // css() で与えたスタイルは、ルートの svg を CSS の大きさで置くために使われる。
   protected left(): string {
     return `<${[
@@ -423,11 +411,7 @@ const serializeValue = (v: unknown) =>
 
 /** 属性値として安全な文字列にする。利用者が渡す URL やフォント名が入る。 */
 function escapeAttr(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return escapeText(s).replace(/"/g, "&quot;");
 }
 
 /** テキストノードとして安全な文字列にする。 */
@@ -444,8 +428,7 @@ function serializeViewBox(
   )}"`;
 }
 
-function serializeGMatrix(m: Matrix | undefined): string {
-  if (m == null) return "";
+function serializeGMatrix(m: Matrix): string {
   const rounded: Matrix = {
     a: round(m.a),
     b: round(m.b),

@@ -77,7 +77,6 @@ export const BLOCK = {
    * ツモブロックを表す
    */
   TSUMO: "tsumo",
-  //  RON: "ron",
   /**
    * 手牌のヘッドを表す。
    * 計算時に使用され、SVG 生成では使用されない。
@@ -116,8 +115,8 @@ export const BLOCK = {
    */
   IMAGE_DISCARD: "simple-discard",
   /**
-   * 不明を表す。
-   * 現状使用されない。
+   * 記法から種別を決められなかったブロックを表す。
+   * SVG 生成では捨て牌と同じ並べ方になる。
    */
   UNKNOWN: "unknown",
 } as const;
@@ -131,7 +130,7 @@ export const WIND = {
 
 /**
  * ラウンドの内部表現
- * e.g.) ROUND.E > 東1局1本場
+ * e.g.) ROUND.E1 > 東1局
  */
 export const ROUND = {
   E1: "1z1",
@@ -181,7 +180,7 @@ export const ROUND_MAP = {
 /**
  * 牌種ごとに存在する数字。
  * 数牌の 0 は赤 5 の別名。字牌は 1z-7z（東南西北白發中）の 7 種しかない。
- * 入力の検証と、牌画像の ID 一覧の生成で同じ定義を使う。
+ * 入力の検証と、牌を順に数え上げる処理で同じ定義を使う。
  */
 export const TILE_NUMBERS = {
   [TYPE.M]: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
@@ -201,6 +200,12 @@ export const HONOR_NUMBERS: readonly number[] = TILE_NUMBERS[TYPE.Z];
  * 数牌の老頭牌の数字（1 と 9）。字牌と併せて么九牌になる。
  */
 export const TERMINAL_NUMBERS: readonly number[] = [1, 9];
+
+/** 風牌（東南西北）の数字。 */
+export const WIND_NUMBERS: readonly number[] = [1, 2, 3, 4];
+
+/** 三元牌（白發中）の数字。 */
+export const DRAGON_NUMBERS: readonly number[] = [5, 6, 7];
 
 export type Type = (typeof TYPE)[keyof typeof TYPE];
 export type Wind = (typeof WIND)[keyof typeof WIND];

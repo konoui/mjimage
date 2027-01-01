@@ -1,4 +1,6 @@
-import { BLOCK, Block, Tile, compareTiles } from "../core";
+import { BLOCK, OP, Block, Tile, compareTiles } from "../core";
+import { assert } from "../assert";
+import { WINNING_TILE_BLOCK_TYPE } from "./types";
 
 /**
  * オペレータを無視したブロックの文字列を返す
@@ -26,6 +28,49 @@ export const countSameBlocks = (h: readonly Block[]) => {
  */
 export const minTile = (b: Block) => {
   return [...b.tiles].sort(compareTiles)[0];
+};
+
+/**
+ * 鳴いたブロックのうち、鳴いた人が手の内から出した牌を返す。
+ * 横向きの牌は他家の捨て牌だが、加槓だけは先頭の横向きの牌が足した 1 枚になる。
+ */
+export const tilesFromHand = (b: Block): readonly Tile[] =>
+  b.is(BLOCK.SHO_KAN)
+    ? b.tiles.filter((t) => t.has(OP.HORIZONTAL)).slice(0, 1)
+    : b.tiles.filter((t) => !t.has(OP.HORIZONTAL));
+
+/** ツモあがりか。あがり牌に付いた印で判定する。 */
+export const isTsumo = (h: readonly Block[]) =>
+  h.some((b) => b.tiles.some((t) => t.has(OP.TSUMO)));
+
+/** あがり牌（ツモ・ロンの印が付いた牌）なら true を返す。 */
+export const isWinningTile = (t: Tile) => t.has(OP.TSUMO) || t.has(OP.RON);
+
+/** あがり牌がどの形のブロックを埋めたかを返す。 */
+export const getWinningTileBlockType = (hand: readonly Block[]) => {
+  const lastBlocks = hand.filter((b) => b.tiles.some(isWinningTile));
+  assert(
+    lastBlocks.length == 1,
+    `last block must be 1: ${lastBlocks}, ${hand.join("")}`,
+  );
+  const lastBlock = lastBlocks[0];
+  if (lastBlock.is(BLOCK.RUN)) {
+    const idx = lastBlock.tiles.findIndex(isWinningTile);
+    if (idx == 1) return WINNING_TILE_BLOCK_TYPE.KANCHAN;
+    // 12v3p / v789p
+    const isPenchan =
+      (idx == 2 && lastBlock.tiles[0].n == 1) ||
+      (idx == 0 && lastBlock.tiles[2].n == 9);
+    if (isPenchan) return WINNING_TILE_BLOCK_TYPE.PENCHAN;
+    return WINNING_TILE_BLOCK_TYPE.RYANMEN;
+  }
+  if (lastBlock.is(BLOCK.PAIR)) return WINNING_TILE_BLOCK_TYPE.TANKI;
+  if (lastBlock.is(BLOCK.THREE)) return WINNING_TILE_BLOCK_TYPE.SHANPON;
+  // 国士無双。13 面待ちも含め、あがり牌はブロック 1 つを単独で埋める。
+  if (lastBlock.is(BLOCK.ISOLATED)) return WINNING_TILE_BLOCK_TYPE.TANKI;
+  // 九蓮宝燈。手牌 14 枚が 1 ブロックのまま（分解しない）なので、待ちの形を取り出せない。
+  if (lastBlock.is(BLOCK.HAND)) return WINNING_TILE_BLOCK_TYPE.NINE_GATES;
+  throw new Error(`unexpected agari type ${lastBlock}, ${hand.join("")}`);
 };
 
 /**

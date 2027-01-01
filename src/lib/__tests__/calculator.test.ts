@@ -795,7 +795,6 @@ describe("PointCalculator/calc", () => {
       doraIndicators: [new Tile(TYPE.S, 8)],
       myWind: WIND.E,
       round: ROUND.E1,
-      enableRoundUpMangan: true,
       winBy: { type: "tsumo" },
     };
     const hands = new BlockCalculator(h).calc(h.drawn!);
@@ -855,6 +854,43 @@ describe("PointCalculator/calc", () => {
     expect((got2 as WinResult).points).toBe(48000);
     expect((got2 as WinResult).yakus[0].name).toBe("四暗刻");
   });
+  // 役満のない手は、翻数がいくら多くても役満 1 つ分（認めない場合は三倍満）で止まる。
+  describe("数え役満", () => {
+    const calc = (params: Partial<BoardContext>) => {
+      const h = new Hand("22334455667788m");
+      h.reach();
+      const hands = new BlockCalculator(h).calc(new Tile(TYPE.M, 2, [OP.TSUMO]));
+      return new PointCalculator(h, {
+        doraIndicators: [new Tile(TYPE.M, 1)],
+        myWind: WIND.S,
+        round: ROUND.E1,
+        winBy: { type: "tsumo" },
+        ...params,
+      }).calc(...hands) as WinResult;
+    };
+    const indicators = (...ns: number[]) => ns.map((n) => new Tile(TYPE.M, n));
+    const manyDoras = {
+      doraIndicators: indicators(1, 1, 2, 2),
+      hiddenDoraIndicators: indicators(3, 3, 4, 4),
+    };
+
+    test.each([
+      { name: "13 翻以上", params: {}, han: 15 },
+      { name: "26 翻以上", params: manyDoras, han: 29 },
+    ])("$name", ({ params, han }) => {
+      const got = calc(params);
+      expect(got.han).toBe(han);
+      expect(got.points).toBe(32000);
+      expect(got.description).toBe("数え役満");
+      // 役満の役が付いたわけではない
+      expect(got.isYakuman).toBeFalsy();
+
+      const disabled = calc({ ...params, disableCountableYakuman: true });
+      expect(disabled.points).toBe(24000);
+      expect(disabled.description).toContain("三倍満");
+    });
+  });
+
   // あがり方は BoardContext で宣言し、手牌のあがり牌に付く印と一致している必要がある。
   // 食い違ったまま点数移動を計算すると、誰が払うのかが静かにずれる。
   test("あがり方の指定が手牌と食い違っていたら弾く", () => {

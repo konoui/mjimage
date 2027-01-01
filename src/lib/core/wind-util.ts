@@ -33,19 +33,18 @@ export const roundWind = (r: Round) => {
 };
 
 /**
+ * 風が表す字牌の数字を返す。 e.g.) 1z => 1
+ */
+export const windNumber = (w: Wind) => Number(w[0]);
+
+/**
  * 次の風を返す。 e.g.) 1z => 2z
  */
-export const nextWind = (w: Wind): Wind => {
-  let n = Number(w.toString()[0]);
-  n = (n % 4) + 1;
-  return `${n}${TYPE.Z}` as Wind;
-};
+export const nextWind = (w: Wind): Wind =>
+  `${(windNumber(w) % 4) + 1}${TYPE.Z}` as Wind;
 
 /**
  * 前の風を返す。 e.g.) 1z => 4z
  */
-export const prevWind = (w: Wind): Wind => {
-  let n = Number(w.toString()[0]);
-  n = ((n + 2) % 4) + 1;
-  return `${n}${TYPE.Z}` as Wind;
-};
+export const prevWind = (w: Wind): Wind =>
+  `${((windNumber(w) + 2) % 4) + 1}${TYPE.Z}` as Wind;

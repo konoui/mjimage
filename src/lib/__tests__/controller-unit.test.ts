@@ -14,6 +14,8 @@ import {
   prioritizeDiscardedEvents,
   prioritizeDrawnEvents,
   type ChoiceAfterDrawnEvent,
+  type DistributeEvent,
+  type EndEvent,
   silentLogger,
 } from "../controller";
 import { Tile, createWindMap } from "../core";
@@ -291,8 +293,11 @@ describe("managers/Counter", () => {
   test("reset で初期状態に戻る", () => {
     const c = new Counter();
     c.dec(new Tile(TYPE.P, 3));
+    c.addTileToSafeMap(new Tile(TYPE.S, 4), WIND.S);
     c.reset();
     expect(c.get(new Tile(TYPE.P, 3))).toBe(4);
+    // 前の局の現物は、次の局では安全ではない
+    expect(c.isSafeTile(TYPE.S, 4, WIND.S)).toBeFalsy();
   });
 
   test("現物は対象ユーザごとに記録される", () => {
@@ -635,8 +640,7 @@ describe("controller/鳴きブロックの形", () => {
 
 describe("controller/打牌候補", () => {
   test("リーチ後はツモ切りのみ", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[WIND.E] = new ActorHand("123m456m789m123s1z");
+    const c = withHand(WIND.E, "123m456m789m123s1z");
     const hand = c.hand(WIND.E);
     hand.reach();
     hand.draw(new Tile(TYPE.P, 5));
@@ -644,8 +648,7 @@ describe("controller/打牌候補", () => {
   });
 
   test("ポンした牌と同じ牌は切れない（喰い替え）", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[WIND.E] = new ActorHand("133m5p");
+    const c = withHand(WIND.E, "133m5p");
     const pon = c.doPon(WIND.E, WIND.S, new Tile(TYPE.M, 3));
     expect(pon).not.toBe(false);
     // 実際の流れでは call 済みの手牌に対して呼ばれる
@@ -657,8 +660,7 @@ describe("controller/打牌候補", () => {
   });
 
   test("チーの喰い替えは現物と筋牌の両方が切れない", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[WIND.E] = new ActorHand("1234m5p");
+    const c = withHand(WIND.E, "1234m5p");
     const chi = c.doChi(WIND.E, WIND.N, new Tile(TYPE.M, 1));
     expect(chi).not.toBe(false);
     c.hand(WIND.E).call((chi as never[])[0]);
@@ -672,28 +674,24 @@ describe("controller/打牌候補", () => {
 
 describe("controller/九種九牌", () => {
   test("ちょうど 9 種で宣言できる", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
     // 1m 9m 1p 9p 1s 9s 1z 2z 3z = 9 種
-    c.observer.hands[WIND.E] = new ActorHand("19m123459p19s123z");
+    const c = withHand(WIND.E, "19m123459p19s123z");
     expect(c.canDeclareNineTerminalsAbort(WIND.E)).toBe(true);
   });
 
   test("8 種では宣言できない", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
     // 1m 9m 1p 9p 1s 1z 2z 3z = 8 種
-    c.observer.hands[WIND.E] = new ActorHand("19m19p145566s123z");
+    const c = withHand(WIND.E, "19m19p145566s123z");
     expect(c.canDeclareNineTerminalsAbort(WIND.E)).toBe(false);
   });
 
   test("同じ牌を複数持っていても 1 種として数える", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[WIND.E] = new ActorHand("1111m1111p19s123z");
+    const c = withHand(WIND.E, "1111m1111p19s123z");
     expect(c.canDeclareNineTerminalsAbort(WIND.E)).toBe(false);
   });
 
   test("自分の捨て牌があると宣言できない", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[WIND.E] = new ActorHand("19m19p19s1234z5z");
+    const c = withHand(WIND.E, "19m19p19s1234z5z");
     c.river.discard(new Tile(TYPE.M, 1), WIND.E);
     expect(c.canDeclareNineTerminalsAbort(WIND.E)).toBe(false);
   });
@@ -701,8 +699,7 @@ describe("controller/九種九牌", () => {
 
 describe("controller/リーチ", () => {
   test("テンパイかつ門前ならリーチできる", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[WIND.E] = new ActorHand("123m456m789m123s1z");
+    const c = withHand(WIND.E, "123m456m789m123s1z");
     const got = c.doReach(WIND.E);
     expect(got).not.toBe(false);
     expect(
@@ -711,14 +708,12 @@ describe("controller/リーチ", () => {
   });
 
   test("鳴いているとリーチできない", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[WIND.E] = new ActorHand("123m456m123s1z,-789m");
+    const c = withHand(WIND.E, "123m456m123s1z,-789m");
     expect(c.doReach(WIND.E)).toBe(false);
   });
 
   test("テンパイしていないとリーチできない", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[WIND.E] = new ActorHand("123m456m789m135s1z");
+    const c = withHand(WIND.E, "123m456m789m135s1z");
     expect(c.doReach(WIND.E)).toBe(false);
   });
 });
@@ -761,6 +756,42 @@ describe("controller/1 局を通す", () => {
     ).toBe(136);
   });
 
+  // 終局を反映すると点数と席順が動くので、送る途中で宛先や値が変わらないことを見る。
+  test("終局は 4 人に 1 通ずつ、同じ精算後の点数で届く", () => {
+    const { c } = createLocalGame({ seed: 20260801, logger: silentLogger });
+    const starts: DistributeEvent[] = [];
+    const ends: { id: string; e: EndEvent }[][] = [];
+    for (const id of c.playerIDs) {
+      const handler = c.handlers[id];
+      c.handlers[id] = {
+        ...handler,
+        emit: (e) => {
+          if (e.type == "DISTRIBUTE" && e.wind == WIND.E) {
+            starts.push(e);
+            ends.push([]);
+          }
+          if (e.type == "END_GAME") ends.at(-1)!.push({ id, e });
+          handler.emit(e);
+        },
+      };
+    }
+    c.startGame();
+
+    // 親が続く局と流れる局の両方を通っている
+    expect(new Set(ends.map((v) => v[0].e.shouldContinue)).size).toBe(2);
+    ends.forEach((got, i) => {
+      expect(Object.fromEntries(got.map(({ id, e }) => [id, e.wind]))).toStrictEqual(
+        starts[i].places
+      );
+      expect(got).toHaveLength(4);
+      const settled = starts[i + 1]?.scores ?? c.scoreManager.summary;
+      for (const { e } of got) {
+        expect(e.scores).toStrictEqual(settled);
+        expect(e.sticks).toStrictEqual(got[0].e.sticks);
+      }
+    });
+  });
+
   test("履歴からロードすると同じ局が同じ結果で再現される", () => {
     const { c } = createLocalGame({ shuffle: false, logger: silentLogger });
     c.start();
@@ -774,13 +805,11 @@ describe("controller/1 局を通す", () => {
 
 describe("controller/鳴き牌の位置", () => {
   const pon = (caller: Wind, by: Wind) => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[caller] = new ActorHand("333m");
+    const c = withHand(caller, "333m");
     return c.doPon(caller, by, new Tile(TYPE.M, 3)).toString();
   };
   const daiKan = (caller: Wind, by: Wind) => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[caller] = new ActorHand("333m");
+    const c = withHand(caller, "333m");
     return c.doDaiKan(caller, by, new Tile(TYPE.M, 3)).toString();
   };
 
@@ -808,8 +837,7 @@ describe("controller/鳴き牌の位置", () => {
   });
 
   test("自分の捨て牌は鳴けない", () => {
-    const { c } = createLocalGame({ logger: silentLogger });
-    c.observer.hands[WIND.S] = new ActorHand("333m");
+    const c = withHand(WIND.S, "333m");
     expect(c.doPon(WIND.S, WIND.S, new Tile(TYPE.M, 3))).toBe(false);
   });
 });

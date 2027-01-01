@@ -27,10 +27,10 @@ export class Player extends BaseActor {
   }
   handleDiscard(tiles: Tile[]) {
     const reachUsers = Object.values(WIND).filter((w) => {
-      return w == this.myWind ? false : this.hand(w).reached;
+      return w != this.myWind && this.hand(w).reached;
     });
-    const shanten = new ShantenCalculator(this.hand(this.myWind)).calc();
-    if (reachUsers.length > 0 && shanten >= 2) {
+    const hand = this.hand(this.myWind);
+    if (reachUsers.length > 0 && new ShantenCalculator(hand).calc() >= 2) {
       // ベタオリ
       const t = risk.selectTile(this.counter, reachUsers, tiles);
       return t;
@@ -38,7 +38,7 @@ export class Player extends BaseActor {
     // 枚数が多いものを優先する
     // 同じ枚数の場合は価値が少ないものを選択する
     // TODO 安全牌を残す
-    const c = calcEffectiveTiles(this.hand(this.myWind), tiles);
+    const c = calcEffectiveTiles(hand, tiles);
     const candidates = efficiency.analyzePlayerEfficiency(this.counter, c);
     const sorted = candidates.sort((a, b) => b.sum - a.sum);
     const filtered = sorted.filter((v) => v.sum == sorted[0].sum);
@@ -51,13 +51,6 @@ export class Player extends BaseActor {
   }
   handleEvent(e: PlayerEvent) {
     switch (e.type) {
-      case "CHOICE_AFTER_DISCARDED":
-        // e.choices.CHI = false;
-        // e.choices.DAI_KAN = false;
-        // e.choices.PON = false;
-        //        e.choices.RON = false;
-        this.eventHandler.emit(e);
-        break;
       case "CHOICE_AFTER_CALLED":
       case "CHOICE_AFTER_DRAWN":
         if (e.choices.DISCARD) {
@@ -66,9 +59,8 @@ export class Player extends BaseActor {
         }
         this.eventHandler.emit(e);
         break;
+      case "CHOICE_AFTER_DISCARDED":
       case "CHOICE_FOR_REACH_ACCEPTANCE":
-        this.eventHandler.emit(e);
-        break;
       case "CHOICE_FOR_CHAN_KAN":
         this.eventHandler.emit(e);
         break;

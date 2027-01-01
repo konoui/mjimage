@@ -1,4 +1,4 @@
-import { Tile, BLOCK, BlockOther, WIND_MAP, OP, Wind } from "../core/";
+import { Tile, WIND_MAP, OP, Wind } from "../core";
 import { STICK_CONTEXT, TABLE_CONTEXT } from "./constants";
 import {
   ImageHelper,
@@ -63,30 +63,27 @@ const simpleRotate = (
 };
 
 /**
- * 河の一行分の幅。鳴かれた牌は横向きになり縦向きより幅を取るため、実際に並べて測る。
+ * 河の一行分の幅。横向きの牌は縦向きより幅を取るため、枚数からは決まらない。
  */
 const riverRowWidth = (tiles: readonly Tile[], helper: ImageHelper) =>
-  tiles.reduce(
-    (sum, t) => sum + (t.has(OP.HORIZONTAL) ? helper.tileHeight : helper.tileWidth),
-    0,
-  );
+  tiles.reduce((sum, t) => sum + helper.tileSize(t).width, 0);
 
 const createDiscardArea = (
   tiles: readonly Tile[],
   helper: ImageHelper,
 ): BuiltFragment => {
   const g = new G();
-  const chunks = chunkTilesForDisplay(tiles);
+  // 河では注記（(ドラ)/(ツモ)）を描かないので、印を外してその分の隙間が空かないようにする。
+  const chunks = chunkTilesForDisplay(
+    tiles.map((t) => t.clone({ remove: [OP.TSUMO, OP.IMAGE_DORA] })),
+  );
 
   let width = 0;
   for (let i = 0; i < chunks.length; i++) {
     const tiles = chunks[i];
     const posY = i * helper.tileHeight;
     width = Math.max(width, riverRowWidth(tiles, helper));
-    const e = helper
-      .createBlockRow(new BlockOther(tiles, BLOCK.IMAGE_DISCARD))
-      .translate(0, posY);
-    g.add(e);
+    g.add(helper.createRow(tiles).translate(0, posY));
   }
   return {
     element: g,
@@ -174,11 +171,8 @@ const createStickAndDora = (
 
   // 指定された表示牌をすべて描く。空の場合は枠だけ残して何も描かない。
   scoreBoard.doraIndicators.forEach((tile, i) => {
-    const doraImg = helper
-      .createImage(tile, 0, 0)
-      .x(stickWidth + em + helper.tileWidth * i)
-      .y(0);
-    stickGroup.add(doraImg);
+    const x = stickWidth + em + helper.tileWidth * i;
+    stickGroup.add(helper.createImage(tile, x, 0));
   });
 
   const g = new G();

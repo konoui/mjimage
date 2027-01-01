@@ -47,8 +47,8 @@ import { assert } from "../assert";
  */
 type ControllerContext = {
   currentWind: Wind;
-  oneShotMap: { [w in Wind]: boolean };
-  missingMap: { [w in Wind]: boolean };
+  oneShotMap: WindMap<boolean>;
+  missingMap: WindMap<boolean>;
   /**
    * 明槓（大明槓・加槓）でめくる新ドラの持ち越し。
    * 暗槓はカンの直後にめくるが、明槓はカンした人が打牌したあとにめくるため、
@@ -76,18 +76,23 @@ const withWind = <T>(m: WindMap<T>, w: Wind, v: T): WindMap<T> => ({
   [w]: v,
 });
 
+/** これ以上続けられない理由。続けられるなら null。並びは判定の優先順位。 */
+const drawnGameReason = (c: Controller) => {
+  if (!c.wall.canKan) return "FOUR_KANS";
+  if (c.river.isFourWindsAbort()) return "FOUR_WINDS";
+  if (!c.wall.canDraw) return "DRAWN_GAME";
+  return null;
+};
+
 /** 新ドラを 1 枚めくって 4 家に知らせる。 */
 const openNewDora = (c: Controller, id: string) => {
   const tile = c.wall.openDoraIndicator();
-  broadcast(c, (w) => {
-    const e: NewDoraEvent = {
-      id: id,
-      type: "NEW_DORA",
-      wind: w,
-      doraIndicator: tile.toString(),
-    };
-    return e;
-  });
+  broadcast(c, (w): NewDoraEvent => ({
+    id: id,
+    type: "NEW_DORA",
+    wind: w,
+    doraIndicator: tile.toString(),
+  }));
 };
 
 // アクションに渡す params の形。
@@ -100,40 +105,34 @@ type DrawParams = { action: "kan" } | undefined;
 type DrawnChoiceParams = { replacementWin: boolean } | undefined;
 
 /**
- * 直前の捨て牌に対するロンの可否を 4 家ぶん求める。
- * ロンできるのに見逃せばフリテンになるので、その印もここでつける。
- * 通常の打牌と立直の宣言牌で扱いは同じ。
+ * 出された牌に対するロンの可否を 4 家ぶん求める。打牌・立直の宣言牌・加槓した牌で共通。
+ * ロンできるのに見逃せばフリテンになるので、その印をつけた missingMap も返す
+ * （呼び出し側が反映する。次のツモ番で解除される想定）。
  */
-const ronChoicesForLastDiscard = (
+const ronChoices = (
   c: Controller,
   context: ControllerContext,
-  eventID: string
+  eventID: string,
+  target: { readonly w: Wind; readonly t: Tile },
+  quadWin?: boolean
 ) => {
-  const discarded = c.river.lastTile;
-  const ltile = discarded.t.clone({ add: OP.HORIZONTAL });
   const rons = createWindMap<SerializedWinResult | false>(() => false);
-  // ロンできるのに見逃せばフリテン。呼び出し側が missingMap に反映する。
   const missingMap = { ...context.missingMap };
   for (const w of Object.values(WIND)) {
     rons[w] = offerWin(
       c,
       eventID,
       w,
-      c.doWin(w, ltile, {
-        winBy: { type: "ron", from: discarded.w },
+      c.doWin(w, target.t, {
+        winBy: { type: "ron", from: target.w },
+        quadWin: quadWin,
         oneShot: context.oneShotMap[w],
         missingRon: context.missingMap[w],
       })
     );
-    // 次のツモ番で解除される想定
     if (rons[w]) missingMap[w] = true;
   }
-  return {
-    discarded: discarded,
-    ltile: ltile,
-    rons: rons,
-    missingMap: missingMap,
-  };
+  return { rons, missingMap };
 };
 
 const serializeBlocksOrFalse = (b: readonly Block[] | false) => {
@@ -267,52 +266,48 @@ export const createControllerMachine = (c: Controller) => {
       },
       notify_choice_after_discarded: enqueueActions(({ context, enqueue }) => {
         const id = genEventID();
-        const { discarded, ltile, rons, missingMap } =
-          ronChoicesForLastDiscard(c, context, id);
+        const discarded = c.river.lastTile;
+        const { rons, missingMap } = ronChoices(c, context, id, discarded);
         enqueue.assign({ missingMap: missingMap });
-        broadcast(c, (w) => {
-          const e: ChoiceAfterDiscardedEvent = {
-            id: id,
-            type: "CHOICE_AFTER_DISCARDED",
-            wind: w,
-            discarterInfo: {
-              wind: discarded.w,
-              tile: discarded.t.toString(),
-            },
-            choices: {
-              RON: rons[w],
-              PON: serializeBlocksOrFalse(
-                c.doPon(w, discarded.w, ltile)
-              ),
-              CHI: serializeBlocksOrFalse(
-                c.doChi(w, discarded.w, ltile)
-              ),
-              DAI_KAN: serializeBlockOrFalse(
-                c.doDaiKan(w, discarded.w, ltile)
-              ),
-            },
-          };
-          return e;
-        });
+        broadcast(c, (w): ChoiceAfterDiscardedEvent => ({
+          id: id,
+          type: "CHOICE_AFTER_DISCARDED",
+          wind: w,
+          discarterInfo: {
+            wind: discarded.w,
+            tile: discarded.t.toString(),
+          },
+          choices: {
+            RON: rons[w],
+            PON: serializeBlocksOrFalse(
+              c.doPon(w, discarded.w, discarded.t)
+            ),
+            CHI: serializeBlocksOrFalse(
+              c.doChi(w, discarded.w, discarded.t)
+            ),
+            DAI_KAN: serializeBlockOrFalse(
+              c.doDaiKan(w, discarded.w, discarded.t)
+            ),
+          },
+        }));
         // TODO if no choice, skip enqueue
         c.pollReplies(id, Object.values(WIND));
       }),
       notify_choice_after_called: ({ context }) => {
         const id = genEventID();
         const w = context.currentWind;
-        let discard = c.doDiscard(w);
-
-        const called = c
-          .hand(context.currentWind)
-          .called.at(-1);
-        if (called instanceof BlockChi || called instanceof BlockPon)
-          discard = c.doDiscard(w, called);
+        // ここに来るのはチーかポンの直後だけ（カンは嶺上牌を引いてから打牌する）。
+        const called = c.hand(w).called.at(-1);
+        assert(
+          called instanceof BlockChi || called instanceof BlockPon,
+          `unexpected called block: ${called}`
+        );
         const e: ChoiceAfterCalled = {
           id: id,
           type: "CHOICE_AFTER_CALLED",
           wind: w,
           choices: {
-            DISCARD: discard.map((v) => v.toString()),
+            DISCARD: c.doDiscard(w, called).map((v) => v.toString()),
           },
         };
         c.emit(e);
@@ -323,19 +318,16 @@ export const createControllerMachine = (c: Controller) => {
           const id = genEventID();
           // 立直の宣言牌も「捨て牌に対するロン」なので、可否の求め方は
           // notify_choice_after_discarded と同じ（見逃せばフリテンも同じ）。
-          const { discarded, ltile, rons, missingMap } =
-            ronChoicesForLastDiscard(c, context, id);
+          const discarded = c.river.lastTile;
+          const { rons, missingMap } = ronChoices(c, context, id, discarded);
           enqueue.assign({ missingMap: missingMap });
-          broadcast(c, (w) => {
-            const e: ChoiceForReachAcceptance = {
-              id: id,
-              type: "CHOICE_FOR_REACH_ACCEPTANCE",
-              wind: w,
-              reacherInfo: { wind: discarded.w, tile: ltile.toString() },
-              choices: { RON: rons[w] },
-            };
-            return e;
-          });
+          broadcast(c, (w): ChoiceForReachAcceptance => ({
+            id: id,
+            type: "CHOICE_FOR_REACH_ACCEPTANCE",
+            wind: w,
+            reacherInfo: { wind: discarded.w, tile: discarded.t.toString() },
+            choices: { RON: rons[w] },
+          }));
           c.pollReplies(id, Object.values(WIND));
         }
       ),
@@ -346,28 +338,21 @@ export const createControllerMachine = (c: Controller) => {
         );
         const id = genEventID();
         const t = event.block.tiles[0].clone({ remove: OP.HORIZONTAL });
-        const missingMap = { ...context.missingMap };
-        broadcast(c, (w) => {
-          const ron = c.doWin(w, t, {
-            winBy: { type: "ron", from: event.iam },
-            quadWin: true,
-            oneShot: context.oneShotMap[w],
-            missingRon: context.missingMap[w],
-          });
-          const e: ChoiceForChanKan = {
-            id: id,
-            type: "CHOICE_FOR_CHAN_KAN",
-            wind: w,
-            callerInfo: { wind: event.iam, tile: t.toString() },
-            choices: {
-              // 暗槓へのチャンカンは国士無双のみ有効という取り決めがあるが、今は認めていない。
-              RON: offerWin(c, id, w, event.type == "SHO_KAN" ? ron : false),
-            },
-          };
-          // ロン可能であればフリテンをtrueにする。次のツモ番で解除される想定
-          if (e.choices.RON) missingMap[w] = true;
-          return e;
-        });
+        // 暗槓へのチャンカンは国士無双のみ有効という取り決めがあるが、今は認めていない。
+        const { rons, missingMap } =
+          event.type == "SHO_KAN"
+            ? ronChoices(c, context, id, { w: event.iam, t: t }, true)
+            : {
+                rons: createWindMap<false>(() => false),
+                missingMap: context.missingMap,
+              };
+        broadcast(c, (w): ChoiceForChanKan => ({
+          id: id,
+          type: "CHOICE_FOR_CHAN_KAN",
+          wind: w,
+          callerInfo: { wind: event.iam, tile: t.toString() },
+          choices: { RON: rons[w] },
+        }));
         enqueue.assign({ missingMap: missingMap });
         c.pollReplies(id, Object.values(WIND));
       }),
@@ -383,16 +368,13 @@ export const createControllerMachine = (c: Controller) => {
         const id = genEventID();
         const iam = event.iam;
         enqueue.assign({ currentWind: iam }); // 鳴いた人の番になる
-        broadcast(c, (w) => {
-          const e: CallEvent = {
-            id: id,
-            type: event.type,
-            iam: iam,
-            wind: w,
-            block: event.block.serialize(),
-          };
-          return e;
-        });
+        broadcast(c, (w): CallEvent => ({
+          id: id,
+          type: event.type,
+          iam: iam,
+          wind: w,
+          block: event.block.serialize(),
+        }));
         c.next();
       }),
       notify_discard: ({ context, event }) => {
@@ -400,16 +382,13 @@ export const createControllerMachine = (c: Controller) => {
         const id = genEventID();
         const iam = context.currentWind;
         const t = event.tile;
-        broadcast(c, (w) => {
-          const e: DiscardEvent = {
-            id: id,
-            type: "DISCARD",
-            iam: iam,
-            wind: w,
-            tile: t.toString(),
-          };
-          return e;
-        });
+        broadcast(c, (w): DiscardEvent => ({
+          id: id,
+          type: "DISCARD",
+          iam: iam,
+          wind: w,
+          tile: t.toString(),
+        }));
         c.next();
       },
       notify_draw: enqueueActions(({ context, enqueue }, params) => {
@@ -447,36 +426,30 @@ export const createControllerMachine = (c: Controller) => {
         assert(event.type == "RON");
         const id = genEventID();
         const iam = event.iam;
-        broadcast(c, (w) => {
-          const e: RonEvent = {
-            id: id,
-            type: event.type,
-            iam: iam,
-            wind: w,
-            victimInfo: {
-              wind: event.targetInfo.wind,
-              tile: event.targetInfo.tile.toString(),
-            },
-            ret: serializeWinResult(event.ret),
-          };
-          return e;
-        });
+        broadcast(c, (w): RonEvent => ({
+          id: id,
+          type: event.type,
+          iam: iam,
+          wind: w,
+          victimInfo: {
+            wind: event.targetInfo.wind,
+            tile: event.targetInfo.tile.toString(),
+          },
+          ret: serializeWinResult(event.ret),
+        }));
       },
       notify_tsumo: ({ context, event }) => {
         assert(event.type == "TSUMO", `unexpected event ${event.type}`);
         const id = genEventID();
         const iam = context.currentWind;
-        broadcast(c, (w) => {
-          const e: TsumoEvent = {
-            id: id,
-            type: event.type,
-            iam: iam,
-            wind: w,
-            lastTile: c.hand(iam).drawn!.toString(),
-            ret: serializeWinResult(event.ret),
-          };
-          return e;
-        });
+        broadcast(c, (w): TsumoEvent => ({
+          id: id,
+          type: event.type,
+          iam: iam,
+          wind: w,
+          lastTile: c.hand(iam).drawn!.toString(),
+          ret: serializeWinResult(event.ret),
+        }));
       },
       notify_reach: enqueueActions(({ context, event, enqueue }) => {
         assert(event.type == "REACH", `unexpected event ${event.type}`);
@@ -487,32 +460,26 @@ export const createControllerMachine = (c: Controller) => {
         enqueue.assign({
           oneShotMap: withWind(context.oneShotMap, iam, true),
         });
-        broadcast(c, (w) => {
-          const e: ReachEvent = {
-            id: id,
-            type: event.type,
-            iam: iam,
-            wind: w,
-            tile: t.toString(),
-          };
-          return e;
-        });
+        broadcast(c, (w): ReachEvent => ({
+          id: id,
+          type: event.type,
+          iam: iam,
+          wind: w,
+          tile: t.toString(),
+        }));
       }),
       notify_reach_accepted: ({ event }) => {
         assert(event.type == "REACH_ACCEPT");
         const id = genEventID();
-        broadcast(c, (w) => {
-          const e: ReachAcceptedEvent = {
-            id: id,
-            type: "REACH_ACCEPTED",
-            reacherInfo: {
-              wind: event.reacherInfo.wind,
-              tile: event.reacherInfo.tile.toString(),
-            },
-            wind: w,
-          };
-          return e;
-        });
+        broadcast(c, (w): ReachAcceptedEvent => ({
+          id: id,
+          type: "REACH_ACCEPTED",
+          reacherInfo: {
+            wind: event.reacherInfo.wind,
+            tile: event.reacherInfo.tile.toString(),
+          },
+          wind: w,
+        }));
         c.next();
       },
       notify_new_dora_if_needed: enqueueActions(({ event, enqueue }) => {
@@ -535,143 +502,85 @@ export const createControllerMachine = (c: Controller) => {
         oneShotMap: createWindMap(() => false),
       })),
       disable_one_shot_for_me: assign(({ context }) => ({
-        oneShotMap: { ...context.oneShotMap, [context.currentWind]: false },
+        oneShotMap: withWind(context.oneShotMap, context.currentWind, false),
       })),
       notify_end: ({ event }) => {
         const id = genEventID();
         const hands = createWindMap(() => "");
+        const broadcastEnd = (
+          e: Pick<EndEvent, "subType" | "shouldContinue"> &
+            Partial<Pick<EndEvent, "sticks" | "deltas">>
+        ) =>
+          c.emitEnd({
+            id: id,
+            type: "END_GAME",
+            deltas: createWindMap(() => 0),
+            hands: hands,
+            ...e,
+          });
+
         if (event.type == "DRAWN_GAME_BY_NINE_TERMINALS") {
           hands[event.iam] = c.hand(event.iam).toString();
-          broadcast(c, (w) => {
-            const e: EndEvent = {
-              id: id,
-              type: "END_GAME",
-              subType: "NINE_TERMINALS",
-              wind: w,
-              shouldContinue: true,
-              sticks: c.placeManager.sticks,
-              scores: c.scoreManager.summary,
-              deltas: createWindMap(() => 0),
-              hands: hands,
-            };
-            return e;
-          });
-        } else if (event.type == "RON" || event.type == "TSUMO") {
-          const shouldContinue = event.iam == WIND.E;
-          const finalResults = c.finalResult(
-            event.ret,
-            event.iam
-          );
+          broadcastEnd({ subType: "NINE_TERMINALS", shouldContinue: true });
+          return;
+        }
+        if (event.type == "RON" || event.type == "TSUMO") {
+          const finalResults = c.finalResult(event.ret, event.iam);
           hands[event.iam] = c.hand(event.iam).toString();
-          broadcast(c, (w) => {
-            const e: EndEvent = {
-              id: id,
-              type: "END_GAME",
-              subType: "WIN_GAME",
-              wind: w,
-              shouldContinue: shouldContinue,
-              // 供託は和了者が総取りするので、この時点で場には残らない
-              sticks: { reach: 0, dead: 0 },
-              scores: c.scoreManager.summary,
-              deltas: finalResults.deltas,
-              hands: hands,
-            };
-            return e;
+          broadcastEnd({
+            subType: "WIN_GAME",
+            shouldContinue: event.iam == WIND.E,
+            // 供託は和了者が総取りするので、この時点で場には残らない
+            sticks: { reach: 0, dead: 0 },
+            deltas: finalResults.deltas,
           });
-        } else if (
-          !c.wall.canKan ||
-          c.river.isFourWindsAbort()
-        ) {
-          const subType = !c.wall.canKan
-            ? ("FOUR_KANS" as const)
-            : ("FOUR_WINDS" as const);
-          broadcast(c, (w) => {
-            const e: EndEvent = {
-              id: id,
-              type: "END_GAME",
-              subType: subType,
-              wind: w,
-              shouldContinue: true,
-              sticks: c.placeManager.sticks,
-              scores: c.scoreManager.summary,
-              deltas: createWindMap(() => 0),
-              hands: createWindMap(() => ""),
-            };
-            return e;
-          });
-        } else if (!c.wall.canDraw) {
-          const wind: Wind[] = [];
-          // TODO ノーテン宣言ありなら notify_choice_event_for_ready/waiting_ready_eventを追加する必要あり
-          for (const w of Object.values(WIND)) {
-            const hand = c.hand(w);
-            const shan = new ShantenCalculator(hand).calc();
-            if (shan == 0) {
-              wind.push(w);
-              hands[w] = hand.toString();
-            }
-          }
+          return;
+        }
 
-          const nothing = wind.length == 0 || wind.length == 4;
-          const deltas = createWindMap(() => 0);
-          for (const w of Object.values(WIND)) {
-            if (wind.includes(w))
-              deltas[w] += nothing ? 0 : NOTEN_PENALTY / wind.length;
-            else deltas[w] -= nothing ? 0 : NOTEN_PENALTY / (4 - wind.length);
-          }
+        const reason = drawnGameReason(c);
+        if (reason == null) throw new Error(`unexpected event ${event.type}`);
+        if (reason != "DRAWN_GAME") {
+          broadcastEnd({ subType: reason, shouldContinue: true });
+          return;
+        }
 
-          const shouldContinue = wind.length == 4 || deltas[WIND.E] > 0;
-          broadcast(c, (w) => {
-            const e: EndEvent = {
-              id: id,
-              type: "END_GAME",
-              subType: "DRAWN_GAME",
-              wind: w,
-              shouldContinue: shouldContinue,
-              sticks: c.placeManager.sticks,
-              scores: c.scoreManager.summary,
-              deltas: deltas,
-              hands: hands,
-            };
-            return e;
-          });
-        } else throw new Error(`unexpected event ${event.type}`);
+        // TODO ノーテン宣言ありなら notify_choice_event_for_ready/waiting_ready_eventを追加する必要あり
+        const ready = Object.values(WIND).filter(
+          (w) => new ShantenCalculator(c.hand(w)).calc() == 0
+        );
+        for (const w of ready) hands[w] = c.hand(w).toString();
+
+        const deltas = createWindMap(() => 0);
+        // 全員テンパイ・全員ノーテンなら点数は動かない
+        if (ready.length != 0 && ready.length != 4)
+          for (const w of Object.values(WIND))
+            deltas[w] = ready.includes(w)
+              ? NOTEN_PENALTY / ready.length
+              : -NOTEN_PENALTY / (4 - ready.length);
+
+        broadcastEnd({
+          subType: "DRAWN_GAME",
+          shouldContinue: ready.length == 4 || deltas[WIND.E] > 0,
+          deltas: deltas,
+        });
       },
     },
     guards: {
       canChi: ({ event }) => {
-        if (event.type == "CHI")
-          return !!c.doChi(
-            event.iam,
-            c.river.lastTile.w,
-            c.river.lastTile.t
-          );
-        c.logger.error(`guards.canChi receive ${event.type}`);
-        return false;
+        assert(event.type == "CHI", `unexpected event ${event.type}`);
+        const { w, t } = c.river.lastTile;
+        return !!c.doChi(event.iam, w, t);
       },
       canPon: ({ event }) => {
-        if (event.type == "PON")
-          return !!c.doPon(
-            event.iam,
-            c.river.lastTile.w,
-            c.river.lastTile.t
-          );
-        c.logger.error(`guards.canPon receive ${event.type}`);
-        return false;
+        assert(event.type == "PON", `unexpected event ${event.type}`);
+        const { w, t } = c.river.lastTile;
+        return !!c.doPon(event.iam, w, t);
       },
       canReach: ({ event }) => {
-        if (event.type == "REACH") {
-          return !!c.doReach(event.iam);
-        }
-        c.logger.error(`guards.canReach receive ${event.type}`);
-        return false;
+        assert(event.type == "REACH", `unexpected event ${event.type}`);
+        return !!c.doReach(event.iam);
       },
-      cannotContinue: () => {
-        return (
-          !c.wall.canDraw ||
-          !c.wall.canKan ||
-          c.river.isFourWindsAbort()
-        );
-      },
+      cannotContinue: () => drawnGameReason(c) != null,
     },
   }).createMachine({
     id: "controller",
@@ -873,7 +782,6 @@ export const createControllerMachine = (c: Controller) => {
         ],
       },
       wildcard_after_discarded: {
-        exit: [],
         always: [
           {
             target: "drawn_game",
@@ -975,7 +883,6 @@ export const createControllerMachine = (c: Controller) => {
       drawn_game: {
         exit: {
           type: "notify_end",
-          params: {},
         },
         type: "final",
       },
@@ -985,7 +892,5 @@ export const createControllerMachine = (c: Controller) => {
 
 export function incrementalIDGenerator(start = 0) {
   let idx = start;
-  return () => {
-    return (idx++).toString();
-  };
+  return () => (idx++).toString();
 }

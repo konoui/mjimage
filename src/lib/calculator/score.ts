@@ -88,10 +88,9 @@ export function getPointDescription(params: {
     params.isParent,
   );
 
-  const scoreName = SCORE_NAMES[params.baseScore as keyof typeof SCORE_NAMES];
-  return scoreName
-    ? `${params.fu}符${params.han}飜 ${scoreName}${pointDesc}`
-    : `${params.fu}符${params.han}飜 ${pointDesc}`;
+  const scoreName =
+    SCORE_NAMES[params.baseScore as keyof typeof SCORE_NAMES] ?? "";
+  return `${params.fu}符${params.han}飜 ${scoreName}${pointDesc}`;
 }
 
 function generatePointDescription(

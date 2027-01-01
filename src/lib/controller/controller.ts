@@ -1,15 +1,12 @@
 import { Actor, createActor } from "xstate";
 import { assert } from "../assert";
 import {
-  TYPE,
   OP,
   Wind,
   WindMap,
   Round,
   WIND,
   ROUND,
-  HONOR_NUMBERS,
-  TERMINAL_NUMBERS,
   createWindMap,
 } from "../core/";
 import {
@@ -19,6 +16,7 @@ import {
   WinBy,
   WinResult,
   TileAnalysis,
+  ORPHAN_KEYS,
 } from "../calculator";
 import {
   BlockAnKan,
@@ -30,6 +28,7 @@ import {
 } from "../core";
 import { createControllerMachine } from "./state-machine";
 import {
+  EndEvent,
   PlayerEvent,
   EventHandler,
   createEventEmitter,
@@ -52,6 +51,22 @@ type ControllerActor = Actor<ReturnType<typeof createControllerMachine>>;
 export interface PlayerSession {
   id: string;
   handler: EventHandler;
+}
+
+/** 対局の設定。 */
+export interface ControllerParams {
+  /** @deprecated `autoAdvance: false` を使うこと。 */
+  debug?: boolean;
+  /** false にすると `next()` で進まなくなる。テストで 1 手ずつ進めるときに使う。既定は true。 */
+  autoAdvance?: boolean;
+  shuffle?: boolean;
+  rand?: Rand;
+  /** 局ごとに作られる山を差し替える。台本つきの山でテストするときに使う。 */
+  newWall?: () => IWall;
+  /** この局に達した時点で終局する。既定は西入り（＝東南戦）。 */
+  endRound?: Round;
+  /** 進行ログの出し先。既定は console。テストでは silentLogger を渡す。 */
+  logger?: Logger;
 }
 
 export class Controller {
@@ -85,19 +100,7 @@ export class Controller {
 
   constructor(
     players: readonly PlayerSession[],
-    params?: {
-      /** @deprecated `autoAdvance: false` を使うこと。 */
-      debug?: boolean;
-      shuffle?: boolean;
-      rand?: Rand;
-      newWall?: () => IWall;
-      /** この局に達した時点で終局する。既定は西入り（＝東南戦）。 */
-      endRound?: Round;
-      /** 進行ログの出し先。既定は console。 */
-      logger?: Logger;
-      /** false にすると `next()` で進まなくなる。既定は true。 */
-      autoAdvance?: boolean;
-    }
+    params?: ControllerParams
   ) {
     this.autoAdvance = params?.autoAdvance ?? !(params?.debug ?? false);
     this.logger = params?.logger ?? consoleLogger;
@@ -185,6 +188,28 @@ export class Controller {
     this.applyToObserver(e);
   }
   /**
+   * 局の終わりを 4 家に伝える。点数は精算後の値を送る。供託も `sticks` を渡さなければ同じ。
+   *
+   * observer に反映すると点数が動き、親が流れれば席順も次の局へ回る。1 家ずつ `emit` すると
+   * 途中で宛先と値が変わるので、宛先を控えて精算を済ませてから、全員に同じ内容を送る。
+   */
+  emitEnd(
+    e: Omit<EndEvent, "wind" | "scores" | "sticks"> &
+      Partial<Pick<EndEvent, "sticks">>
+  ) {
+    const receivers = Object.values(WIND).map(
+      (w) => [w, this.placeManager.playerID(w)] as const
+    );
+    const eventFor = (w: Wind): EndEvent => ({
+      sticks: this.placeManager.sticks,
+      ...e,
+      wind: w,
+      scores: this.scoreManager.summary,
+    });
+    this.applyToObserver(eventFor(WIND.E));
+    for (const [w, id] of receivers) this.handlers[id].emit(eventFor(w));
+  }
+  /**
    * observer は同じ出来事を 4 家ぶん受け取るので、盤面に反映するのは 1 回だけにする。
    * - `iam` を持つイベント（誰かの動作）: その人あてのものだけ反映する
    * - 持たないイベント（場の出来事）: イベント ID につき 1 回だけ反映する
@@ -206,22 +231,19 @@ export class Controller {
       isChoiceReply(event),
       `[bug] unexpected reply from a player: ${event.type}`
     );
-    if (this.mailBox[event.id] == null) this.mailBox[event.id] = [];
-    this.mailBox[event.id].push(event);
+    (this.mailBox[event.id] ??= []).push(event);
   }
   /**
    * 和了の選択肢として提示した内容を控える。
    * 提示と返信で同じイベント ID を使うので、返信側はここから引き直せる。
    */
   recordWinOffer(eventID: string, w: Wind, ret: SerializedWinResult | false) {
-    if (this.winOffers[eventID] == null)
-      this.winOffers[eventID] = createWindMap<SerializedWinResult | false>(
-        () => false
-      );
+    this.winOffers[eventID] ??= createWindMap<SerializedWinResult | false>(
+      () => false
+    );
     // 同じ物体をプレイヤーにも渡すので、控えは写しにする
     // （プレイヤーが手元で書き換えても点数には出ない）。
-    this.winOffers[eventID][w] =
-      ret === false ? false : (JSON.parse(JSON.stringify(ret)) as typeof ret);
+    this.winOffers[eventID][w] = structuredClone(ret);
   }
   /** 提示した和了。提示していなければ false。 */
   winOffer(eventID: string, w: Wind): SerializedWinResult | false {
@@ -381,15 +403,7 @@ export class Controller {
   canDeclareNineTerminalsAbort(w: Wind) {
     if (this.river.discards(w).length != 0) return false;
     const h = this.hand(w);
-    let num = 0;
-    for (const t of Object.values(TYPE)) {
-      if (t == TYPE.BACK) continue;
-      const arr = t == TYPE.Z ? HONOR_NUMBERS : TERMINAL_NUMBERS;
-      for (const n of arr) {
-        if (h.get(t, n) > 0) num++;
-      }
-    }
-    return num >= 9;
+    return ORPHAN_KEYS.filter(([t, n]) => h.get(t, n) > 0).length >= 9;
   }
   initialHands() {
     return this.wall.initialHands();

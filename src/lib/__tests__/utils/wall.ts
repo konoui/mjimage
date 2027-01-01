@@ -2,11 +2,12 @@ import {
   Rand,
   Wall,
   WallProps,
+  allTiles,
   createSeededRand,
   shuffle,
 } from "../../controller";
-import { Parser, Tile, WindMap, createWindMap } from "../../core";
-import { OP, TYPE, WIND } from "../../core/constants";
+import { Parser, WindMap, createWindMap } from "../../core";
+import { WIND } from "../../core/constants";
 
 // 台本つきの山を「先に組み立てる」ための道具。
 // 山の振る舞いを上書きするのではなく、136 枚の並びを台本どおりに作って本物の Wall に渡す。
@@ -17,24 +18,6 @@ import { OP, TYPE, WIND } from "../../core/constants";
  * 5 枚目（カン 4 回目のドラ）は山の余りから埋まる。そこまでカンする台本は今のところ無い。
  */
 export const HARMLESS_DORA = ["7z", "6z", "5z", "4z"];
-
-/** 136 枚すべて（赤 5 を 1 枚ずつ含む）。Wall の組み立てと同じ。 */
-const allTiles = (): string[] => {
-  const tiles: string[] = [];
-  for (const t of Object.values(TYPE)) {
-    if (t == TYPE.BACK) continue;
-    const values =
-      t == TYPE.Z ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6, 7, 8, 9];
-    for (let i = 0; i < 4; i++) {
-      for (const n of values) {
-        let tile = new Tile(t, n);
-        if (t != TYPE.Z && i == 3 && n == 5) tile = tile.clone({ add: OP.RED });
-        tiles.push(tile.toString());
-      }
-    }
-  }
-  return tiles;
-};
 
 const parse = (hand: string) =>
   new Parser(hand).tiles().map((t) => t.toString());

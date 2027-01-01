@@ -1,42 +1,23 @@
 export class Lexer {
-  public input: string;
-  public position: number;
-  private nextPosition: number;
-  public char: string;
   public readonly eof = "\0"; // Use '\0' to represent EOF
-  constructor(input: string) {
-    this.input = input;
-    this.position = 0;
-    this.nextPosition = 0;
-    this.char = this.readChar();
+  private position = 0;
+  constructor(public readonly input: string) {}
+
+  /** 現在位置の文字。終端では eof になる。 */
+  get char(): string {
+    return this.peekCharN(0);
   }
 
   public readChar(): string {
-    if (this.nextPosition >= this.input.length) {
-      // EOF
-      this.char = this.eof;
-      return this.char;
-    } else {
-      this.char = this.input[this.nextPosition];
-    }
-    this.position = this.nextPosition;
-    this.nextPosition++;
+    if (this.position < this.input.length) this.position++;
     return this.char;
   }
 
   public peekCharN(n: number): string {
-    if (n < 0) throw new Error("arg must be positive value");
-    if (this.position + n >= this.input.length) return this.eof;
-    return this.input[this.position + n];
+    return this.input[this.position + n] ?? this.eof;
   }
 
   public skipWhitespace(): void {
-    while (this.isWhitespace(this.char)) {
-      this.readChar();
-    }
-  }
-
-  private isWhitespace(char: string): boolean {
-    return /\s/.test(char);
+    while (/\s/.test(this.char)) this.readChar();
   }
 }

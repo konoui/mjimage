@@ -2,12 +2,19 @@ import {
   BLOCK,
   TYPE,
   OP,
-  TERMINAL_NUMBERS,
-  HONOR_NUMBERS,
+  WIND_NUMBERS,
+  DRAGON_NUMBERS,
   Tile,
   Block,
 } from "../core";
-import { countSameBlocks, minTile } from "./block-util";
+import {
+  countSameBlocks,
+  isTsumo,
+  isWinningTile,
+  minTile,
+} from "./block-util";
+import { calcFu } from "./fu";
+import { isOrphan, isTerminal } from "./tile";
 import { Yaku } from "./types";
 
 /**
@@ -31,8 +38,6 @@ export interface YakuContext {
   readonly finalWallWin: boolean;
   readonly finalDiscardWin: boolean;
   readonly disableDoubleYakuman: boolean;
-  /** 手牌の構成から符を計算する */
-  readonly calcFu: (h: readonly Block[]) => number;
 }
 
 /**
@@ -52,10 +57,6 @@ export interface YakuDef {
 /** 鳴きによる食い下がりの飜数 */
 const calledPenalty = (ctx: YakuContext) => (ctx.isCalled ? 1 : 0);
 
-/** ツモあがりか。あがり牌に付いたオペレーターで判定する */
-const isTsumo = (h: readonly Block[]) =>
-  h.some((b) => b.tiles.some((t) => t.has(OP.TSUMO)));
-
 /** 七対子の構成か */
 const isSevenPairs = (h: readonly Block[]) => h.length == 7;
 
@@ -70,9 +71,7 @@ const pairOf = (h: readonly Block[]) => h.find((b) => b.is(BLOCK.PAIR));
 /** あがり牌が雀頭にあるか（単騎待ち） */
 const isWaitingPair = (h: readonly Block[]) => {
   const pair = pairOf(h);
-  return (
-    pair != null && pair.tiles.some((t) => t.has(OP.TSUMO) || t.has(OP.RON))
-  );
+  return pair != null && pair.tiles.some(isWinningTile);
 };
 
 /** 役牌の刻子・槓子があるか。字牌は 4 枚しかないため高々 1 ブロック */
@@ -86,25 +85,19 @@ const isThreeColor = (
   h: readonly Block[],
   isTarget: (b: Block) => boolean,
 ): boolean => {
-  for (const block of h) {
-    if (!isTarget(block)) continue;
-    const tile = minTile(block);
-    if (tile.t == TYPE.Z) continue;
-    const rest = [TYPE.M, TYPE.P, TYPE.S].filter((v) => v != tile.t);
-    const found = rest.every((t) =>
-      h.some((b) => isTarget(b) && new Tile(t, tile.n).equals(minTile(b))),
-    );
-    if (found) return true;
-  }
-  return false;
+  const tiles = h.filter(isTarget).map(minTile);
+  return tiles.some(
+    (tile) =>
+      tile.t != TYPE.Z &&
+      [TYPE.M, TYPE.P, TYPE.S].every((t) =>
+        tiles.some((v) => v.equals(new Tile(t, tile.n))),
+      ),
+  );
 };
 
 /** 全てのブロックが么九牌（老頭牌・字牌）を含むか */
 const allBlocksHaveTerminal = (h: readonly Block[]) =>
-  h.every((b) => {
-    const values = b.tiles[0].t == TYPE.Z ? HONOR_NUMBERS : TERMINAL_NUMBERS;
-    return b.tiles.some((t) => values.includes(t.n));
-  });
+  h.every((b) => b.tiles.some(isOrphan));
 
 /** 雀頭以外が全て暗刻・暗槓か */
 const isFourConcealedTriplets = (h: readonly Block[]) =>
@@ -114,11 +107,10 @@ const isFourConcealedTriplets = (h: readonly Block[]) =>
 /** 風牌のブロックが 4 つあるか（大四喜・小四喜の共通条件） */
 const hasFourWinds = (h: readonly Block[]) => {
   if (isThirteenOrphans(h) || isSevenPairs(h)) return false;
-  const winds = [1, 2, 3, 4];
   return (
     h.filter((b) => {
       const s = b.tiles[0];
-      return s.t == TYPE.Z && winds.includes(s.n);
+      return s.t == TYPE.Z && WIND_NUMBERS.includes(s.n);
     }).length == 4
   );
 };
@@ -128,20 +120,15 @@ const isWindPair = (h: readonly Block[]) => {
   const pair = pairOf(h);
   return (
     pair != null &&
-    pair.tiles.some((t) => t.t == TYPE.Z && [1, 2, 3, 4].includes(t.n))
+    pair.tiles.some((t) => t.t == TYPE.Z && WIND_NUMBERS.includes(t.n))
   );
 };
 
 /** 一色（門前 6 飜・混一色 3 飜）の判定 */
 const isFlush = (h: readonly Block[], allowHonor: boolean) => {
-  const hasHonor = h.some((b) => b.tiles[0].t == TYPE.Z);
-  if (hasHonor != allowHonor) return false;
-  return Object.values(TYPE).some((t) => {
-    if (allowHonor && t == TYPE.Z) return false;
-    return h.every(
-      (b) => b.tiles[0].t == t || (allowHonor && b.tiles[0].t == TYPE.Z),
-    );
-  });
+  const types = new Set(h.map((b) => b.tiles[0].t));
+  // 字牌の有無が食い違えば別の役。字牌を除いて一種類に揃っているかを見る。
+  return types.delete(TYPE.Z) == allowHonor && types.size <= 1;
 };
 
 /**
@@ -163,7 +150,7 @@ export const YAKU: readonly YakuDef[] = [
     han: 1,
     match: (h, ctx) => {
       if (ctx.isCalled) return false;
-      const fu = ctx.calcFu(h);
+      const fu = calcFu(h, ctx);
       if (fu == 20) return true;
       // ロンあがりは面前加符の 10 符が乗るため 30 符になる
       return !isTsumo(h) && fu == 30;
@@ -172,8 +159,7 @@ export const YAKU: readonly YakuDef[] = [
   {
     name: "断么九",
     han: 1,
-    match: (h) =>
-      !h.some((b) => b.tiles.some((t) => t.t == TYPE.Z || TERMINAL_NUMBERS.includes(t.n))),
+    match: (h) => !h.some((b) => b.tiles.some(isOrphan)),
   },
   {
     name: "一盃口",
@@ -239,18 +225,16 @@ export const YAKU: readonly YakuDef[] = [
       !isSevenPairs(h) &&
       h.filter((b) => {
         const t = b.tiles[0];
-        return t.t == TYPE.Z && [5, 6, 7].includes(t.n);
+        return t.t == TYPE.Z && DRAGON_NUMBERS.includes(t.n);
       }).length == 3,
   },
   {
     name: "混老頭",
     han: 2,
     match: (h) =>
-      h.every((b) => {
-        const s = b.tiles[0];
-        const values = s.t == TYPE.Z ? HONOR_NUMBERS : TERMINAL_NUMBERS;
-        return (b.isTriplet() || b.is(BLOCK.PAIR)) && values.includes(s.n);
-      }),
+      h.every(
+        (b) => (b.isTriplet() || b.is(BLOCK.PAIR)) && isOrphan(b.tiles[0]),
+      ),
   },
   {
     name: "混全帯么九",
@@ -268,20 +252,10 @@ export const YAKU: readonly YakuDef[] = [
     han: (ctx) => 2 - calledPenalty(ctx),
     match: (h) => {
       // 123, 456, 789 の順子がそろっている色があるか
-      const m = {
-        [TYPE.M]: [0, 0, 0],
-        [TYPE.S]: [0, 0, 0],
-        [TYPE.P]: [0, 0, 0],
-      };
-      for (const block of h) {
-        const tile = minTile(block);
-        if (tile.t == TYPE.BACK || tile.t == TYPE.Z) continue;
-        if (!block.isSequence()) continue;
-        if (tile.n == 1) m[tile.t][0]++;
-        else if (tile.n == 4) m[tile.t][1]++;
-        else if (tile.n == 7) m[tile.t][2]++;
-      }
-      return Object.values(m).some((arr) => arr.every((v) => v > 0));
+      const tiles = h.filter((b) => b.isSequence()).map(minTile);
+      return [TYPE.M, TYPE.P, TYPE.S].some((t) =>
+        [1, 4, 7].every((n) => tiles.some((v) => v.equals(new Tile(t, n)))),
+      );
     },
   },
 
@@ -298,7 +272,7 @@ export const YAKU: readonly YakuDef[] = [
       if (isSevenPairs(h)) return false;
       if (!h.some((b) => b.isSequence())) return false;
       if (h.some((b) => b.tiles[0].t == TYPE.Z)) return false;
-      return h.every((b) => b.tiles.some((t) => TERMINAL_NUMBERS.includes(t.n)));
+      return h.every((b) => b.tiles.some(isTerminal));
     },
   },
   {
@@ -360,7 +334,7 @@ export const YAKUMAN: readonly YakuDef[] = [
       h.filter(
         (b) =>
           !b.is(BLOCK.PAIR) &&
-          b.tiles.some((t) => t.t == TYPE.Z && [5, 6, 7].includes(t.n)),
+          b.tiles.some((t) => t.t == TYPE.Z && DRAGON_NUMBERS.includes(t.n)),
       ).length == 3,
   },
   {
@@ -376,7 +350,7 @@ export const YAKUMAN: readonly YakuDef[] = [
     match: (h) =>
       h.every(
         (b) =>
-          (b.isTriplet() || b.is(BLOCK.PAIR)) && TERMINAL_NUMBERS.includes(b.tiles[0].n),
+          (b.isTriplet() || b.is(BLOCK.PAIR)) && isTerminal(b.tiles[0]),
       ),
   },
   {
@@ -444,12 +418,7 @@ export const detectYaku = (h: readonly Block[], ctx: YakuContext): Yaku[] =>
 export const detectYakuman = (
   h: readonly Block[],
   ctx: YakuContext,
-): Yaku[] => {
-  const ret = evaluate(YAKUMAN, h, ctx);
-  // ダブル役満を無効にする設定の場合、翻数を役満に丸める
-  if (!ctx.disableDoubleYakuman) return ret;
-  return ret.map((y) => (y.han > 13 ? { ...y, han: 13 } : y));
-};
+): Yaku[] => evaluate(YAKUMAN, h, ctx);
 
 /**
  * ドラ・赤ドラ・裏ドラを返す。ほかの役が成立している場合にだけ数える。

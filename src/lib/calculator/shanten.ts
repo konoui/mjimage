@@ -1,38 +1,14 @@
-import { HONOR_NUMBERS, TERMINAL_NUMBERS, TYPE, Type, Tile } from "../core";
-import { Counts, MutableCounts, countsOf } from "./counts";
+import { HONOR_NUMBERS, TYPE, Type, Tile } from "../core";
+import { MutableCounts } from "./counts";
 import { Hand } from "./hand";
-import { forHand } from "./tile";
-
-/**
- * シャンテン数を返す。
- */
-export const shanten = (counts: Counts) =>
-  shantenOf(MutableCounts.from(counts));
-
-/**
- * 七対子のシャンテン数を返す。
- */
-export const sevenPairsShanten = (counts: Counts) =>
-  sevenPairsOf(MutableCounts.from(counts));
-
-/**
- * 国士無双のシャンテン数を返す。
- */
-export const thirteenOrphansShanten = (counts: Counts) =>
-  thirteenOrphansOf(MutableCounts.from(counts));
-
-/**
- * 標準形のシャンテン数を返す。
- */
-export const standardShanten = (counts: Counts) =>
-  standardShantenOf(MutableCounts.from(counts));
+import { ORPHAN_KEYS, forHand } from "./tile";
 
 /**
  * シャンテン数を返す。作業用の写しを受け取る版。
  * 探索は写しを書き換えながら進むが、呼び出しの前後で内容は変わらない。
  */
-export const shantenOf = (w: MutableCounts) =>
-  Math.min(sevenPairsOf(w), thirteenOrphansOf(w), standardShantenOf(w));
+export const shantenOf = (w: MutableCounts, memo?: GroupingsMemo) =>
+  Math.min(sevenPairsOf(w), thirteenOrphansOf(w), standardShantenOf(w, memo));
 
 const sevenPairsOf = (w: MutableCounts) => {
   if (w.called > 0) return Number.POSITIVE_INFINITY;
@@ -52,29 +28,27 @@ const thirteenOrphansOf = (w: MutableCounts) => {
   if (w.called > 0) return Number.POSITIVE_INFINITY;
   let nOrphans = 0;
   let nPairs = 0;
-  for (const t of Object.values(TYPE)) {
-    if (t == TYPE.BACK) continue;
-    const nn = t == TYPE.Z ? HONOR_NUMBERS : TERMINAL_NUMBERS;
-    for (const n of nn) {
-      if (w.get(t, n) >= 1) nOrphans++;
-      if (w.get(t, n) >= 2) nPairs++;
-    }
+  for (const [t, n] of ORPHAN_KEYS) {
+    if (w.get(t, n) >= 1) nOrphans++;
+    if (w.get(t, n) >= 2) nPairs++;
   }
   return nPairs >= 1 ? 12 - nOrphans : 13 - nOrphans;
 };
 
 /**
  * 手牌を「面子・ブロック候補・浮き牌」の数に均した形。
- * 標準形のシャンテン数はこの 3 つの数だけから決まる。
+ * 標準形のシャンテン数はこれだけから決まる。
  *
  * - sets:     完成した面子（順子・刻子）の数
  * - partials: あと 1 枚で面子になる組（搭子・対子）の数
  * - isolated: どちらにもならない浮き牌の数
+ * - hasPair:  雀頭を別に取ってあるか（雀頭の 2 枚は上の 3 つに数えない）
  */
 interface Grouping {
   readonly sets: number;
   readonly partials: number;
   readonly isolated: number;
+  readonly hasPair: boolean;
 }
 
 /**
@@ -91,12 +65,18 @@ interface Groupings {
   readonly mostSets: Grouping;
 }
 
-const EMPTY: Grouping = { sets: 0, partials: 0, isolated: 0 };
+const EMPTY: Grouping = {
+  sets: 0,
+  partials: 0,
+  isolated: 0,
+  hasPair: false,
+};
 
 const addGroupings = (a: Grouping, b: Grouping): Grouping => ({
   sets: a.sets + b.sets,
   partials: a.partials + b.partials,
   isolated: a.isolated + b.isolated,
+  hasPair: a.hasPair || b.hasPair,
 });
 
 const withSet = (g: Grouping): Grouping => ({ ...g, sets: g.sets + 1 });
@@ -125,45 +105,67 @@ const pickBetter = (best: Groupings, taken: Groupings): Groupings => {
 };
 
 /**
- * 標準形のシャンテン数を返す。作業用の写しを受け取る版。
+ * 一つの種類の枚数の並びごとに、求めた分け方を控えたもの。
+ * 1 枚ずつ差し替えながら何度も計算する側が渡すと、枚数の変わらない種類を探索し直さずに済む。
+ * 並びだけで答えが決まるので古くならない。一連の計算が終われば捨てる。
  */
-export const standardShantenOf = (w: MutableCounts) => {
-  const calc = (hasPair: boolean) => {
-    const honors = honorGrouping(w);
-    const backs = backGrouping(w);
-    const called: Grouping = { ...EMPTY, sets: w.called };
+export type GroupingsMemo = Map<string, readonly Grouping[]>;
 
-    let min = 13;
-    const mr = numberTilePatterns(w, TYPE.M);
-    const pr = numberTilePatterns(w, TYPE.P);
-    const sr = numberTilePatterns(w, TYPE.S);
-    for (const m of [mr.fewestIsolated, mr.mostSets]) {
-      for (const p of [pr.fewestIsolated, pr.mostSets]) {
-        for (const s of [sr.fewestIsolated, sr.mostSets]) {
-          const total = [m, p, s, honors, backs].reduce(
-            addGroupings,
-            called,
-          );
-          const r = shantenOfGrouping(total, hasPair);
-          if (r < min) min = r;
-        }
-      }
-    }
-    return min;
-  };
-  // case not having pairs for the initial
-  let min = calc(false);
+/**
+ * 標準形のシャンテン数を返す。作業用の写しを受け取る版。
+ * 牌種ごとの分け方は互いに影響しないので、別々に求めてから組み合わせる。
+ */
+export const standardShantenOf = (w: MutableCounts, memo?: GroupingsMemo) => {
+  let totals: readonly Grouping[] = [{ ...EMPTY, sets: w.called }];
+  // 候補が複数になるのは主に数牌なので、途中の組み合わせを増やさないよう後に回す。
+  for (const t of [TYPE.Z, TYPE.BACK, TYPE.M, TYPE.P, TYPE.S])
+    totals = combineGroupings(totals, groupingsOf(w, t, memo));
+  return Math.min(...totals.map(shantenOfGrouping));
+};
 
-  // case having pairs
-  for (const [t, n] of forHand()) {
-    if (w.get(t, n) >= 2) {
-      const r = w.without(new Array(2).fill(new Tile(t, n)), () => calc(true));
-      if (r < min) {
-        min = r;
-      }
-    }
+/** 候補を 1 つずつ選んで足し合わせた、全ての組み合わせを返す。雀頭は 1 つまで。 */
+const combineGroupings = (as: readonly Grouping[], bs: readonly Grouping[]) => {
+  const ret: Grouping[] = [];
+  for (const a of as)
+    for (const b of bs)
+      if (!(a.hasPair && b.hasPair)) ret.push(addGroupings(a, b));
+  return ret;
+};
+
+/**
+ * 一つの種類から取れる分け方の候補を返す。
+ * 雀頭を取らない場合と、対子になる牌それぞれを雀頭に取った場合を並べる。
+ */
+const groupingsOf = (
+  w: MutableCounts,
+  t: Type,
+  memo?: GroupingsMemo,
+): readonly Grouping[] => {
+  const key = `${t}${t == TYPE.BACK ? w.back : w.tiles[t].join("")}`;
+  const found = memo?.get(key);
+  if (found != null) return found;
+
+  const ret = [...groupingsWithoutPair(w, t)];
+  for (const [, n] of forHand({ filterBy: [t] })) {
+    if (w.get(t, n) < 2) continue;
+    const rest = w.without(new Array(2).fill(new Tile(t, n)), () =>
+      groupingsWithoutPair(w, t),
+    );
+    ret.push(...rest.map((g) => ({ ...g, hasPair: true })));
   }
-  return min;
+  memo?.set(key, ret);
+  return ret;
+};
+
+/** 一つの種類の、雀頭を取らない分け方の候補を返す。 */
+const groupingsWithoutPair = (
+  w: MutableCounts,
+  t: Type,
+): readonly Grouping[] => {
+  if (t == TYPE.Z) return [honorGrouping(w)];
+  if (t == TYPE.BACK) return [backGrouping(w)];
+  const { fewestIsolated, mostSets } = numberTilePatterns(w, t);
+  return fewestIsolated == mostSets ? [mostSets] : [fewestIsolated, mostSets];
 };
 
 /** 字牌は順子にならないので、枚数だけで分け方が決まる。 */
@@ -171,12 +173,13 @@ const honorGrouping = (w: MutableCounts): Grouping => {
   let sets = 0;
   let partials = 0;
   let isolated = 0;
-  for (const [t, n] of forHand({ filterBy: [TYPE.Z] })) {
-    if (w.get(t, n) >= 3) sets++;
-    else if (w.get(t, n) == 2) partials++;
-    else if (w.get(t, n) == 1) isolated++;
+  for (const n of HONOR_NUMBERS) {
+    const count = w.get(TYPE.Z, n);
+    if (count >= 3) sets++;
+    else if (count == 2) partials++;
+    else if (count == 1) isolated++;
   }
-  return { sets, partials, isolated };
+  return { ...EMPTY, sets, partials, isolated };
 };
 
 /** 裏牌は「種類の分からない同じ牌」として 3 枚ずつ面子にする。 */
@@ -184,6 +187,7 @@ const backGrouping = (w: MutableCounts): Grouping => {
   const count = w.back;
   const rest = count % 3;
   return {
+    ...EMPTY,
     sets: Math.floor(count / 3),
     partials: rest == 2 ? 1 : 0,
     isolated: rest == 1 ? 1 : 0,
@@ -227,12 +231,12 @@ const numberTilePatterns = (
  * 面子を取り終えた後に残った牌を、隣り合う塊ごとに組と浮き牌へ均す。
  * 面子は残っていないので、2 つの観点で違いは出ない。
  */
-const groupRemainingTiles = (w: MutableCounts, type: Type): Groupings => {
+const groupRemainingTiles = (w: MutableCounts, t: Type): Groupings => {
   let partials = 0;
   let isolated = 0;
   let nTiles = 0;
 
-  for (const [t, n] of forHand({ filterBy: [type] })) {
+  for (let n = 1; n <= 9; n++) {
     nTiles += w.get(t, n);
     if (n <= 7 && w.get(t, n + 1) == 0 && w.get(t, n + 2) == 0) {
       partials += nTiles >> 1;
@@ -244,7 +248,7 @@ const groupRemainingTiles = (w: MutableCounts, type: Type): Groupings => {
   partials += nTiles >> 1;
   isolated += nTiles % 2;
 
-  const g: Grouping = { sets: 0, partials, isolated };
+  const g: Grouping = { ...EMPTY, partials, isolated };
   return { fewestIsolated: g, mostSets: g };
 };
 
@@ -252,9 +256,9 @@ const groupRemainingTiles = (w: MutableCounts, type: Type): Groupings => {
  * 分け方からシャンテン数を出す。
  * 手牌に置けるのは雀頭 1 つと 4 ブロックまでなので、溢れた分は下の種類へ落とす。
  */
-const shantenOfGrouping = (g: Grouping, hasPair: boolean) => {
+const shantenOfGrouping = (g: Grouping) => {
   // 雀頭を別に確保しているなら残りは 4 ブロック、していないなら雀頭候補の分だけ 1 つ多く数える。
-  const maxBlocks = hasPair ? 4 : 5;
+  const maxBlocks = g.hasPair ? 4 : 5;
 
   let { sets, partials, isolated } = g;
 
@@ -269,7 +273,7 @@ const shantenOfGrouping = (g: Grouping, hasPair: boolean) => {
   if (sets + partials + isolated > maxBlocks) {
     isolated = maxBlocks - sets - partials;
   }
-  if (hasPair) partials++;
+  if (g.hasPair) partials++;
 
   return 13 - sets * 3 - partials * 2 - isolated;
 };
@@ -287,24 +291,24 @@ export class ShantenCalculator {
    * シャンテン数を返す。
    */
   calc() {
-    return shanten(countsOf(this.hand));
+    return shantenOf(MutableCounts.of(this.hand));
   }
   /**
    * 七対子のシャンテン数を返す。
    */
   sevenPairs() {
-    return sevenPairsShanten(countsOf(this.hand));
+    return sevenPairsOf(MutableCounts.of(this.hand));
   }
   /**
    * 国士無双のシャンテン数を返す。
    */
   thirteenOrphans() {
-    return thirteenOrphansShanten(countsOf(this.hand));
+    return thirteenOrphansOf(MutableCounts.of(this.hand));
   }
   /**
    * 標準形のシャンテン数を返す。
    */
   standardType() {
-    return standardShanten(countsOf(this.hand));
+    return standardShantenOf(MutableCounts.of(this.hand));
   }
 }

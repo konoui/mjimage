@@ -1,5 +1,5 @@
 // barrel（./index.ts）は外向きの公開面。兄弟モジュールは実体を直接参照する。
-import { BLOCK, INPUT_SEPARATOR, OP, TYPE, Type } from "./constants";
+import { BLOCK, INPUT_SEPARATOR, OP, TYPE } from "./constants";
 import {
   Tile,
   Separator,
@@ -35,17 +35,10 @@ export abstract class Block {
   private readonly _type;
 
   constructor(tiles: readonly Tile[], type: BlockType) {
-    this._tiles = tiles;
     this._type = type;
-    if (this.isCalled()) {
-      this._tiles = compareCalledTiles(this._tiles);
-      return;
-    }
-
-    if (this._type != BLOCK.IMAGE_DISCARD) {
-      this._tiles = [...this._tiles].sort(compareTiles);
-      return;
-    }
+    if (this.isCalled()) this._tiles = compareCalledTiles(tiles);
+    else if (type == BLOCK.IMAGE_DISCARD) this._tiles = tiles; // 捨てた順を保つ
+    else this._tiles = [...tiles].sort(compareTiles);
   }
 
   /**
@@ -67,8 +60,14 @@ export abstract class Block {
    */
   static deserialize(v: SerializedBlock) {
     const b = Block.from(v.tiles);
+    // ツモの印が付いた手牌（九蓮宝燈のあがり形）は、入力の記法では種別が決まらない。
+    // 手牌と宣言されているときだけ、印を外して照合する。
+    const type =
+      v.type == BLOCK.HAND && b.type == BLOCK.UNKNOWN
+        ? detectBlockType(b.tiles.map((t) => t.clone({ remove: OP.TSUMO })))
+        : b.type;
     // 計算の過程でだけ現れる種別は、パーサが手牌として読むため型を照合しない。
-    if (!CALCULATED_BLOCK_TYPES.has(v.type) && b.type != v.type)
+    if (!CALCULATED_BLOCK_TYPES.has(v.type) && type != v.type)
       throw new Error(
         `expected type ${v.type} but got ${b.type}: ${v.tiles}`
       );
@@ -106,7 +105,9 @@ export abstract class Block {
   /**
    * ブロックを文字列として返す。
    */
-  abstract toString(): string;
+  toString(): string {
+    return tilesToString(this.tiles);
+  }
 
   /**
    * 指定したブロックタイプの場合 true を返す。
@@ -194,31 +195,15 @@ export abstract class Block {
   }
 }
 
-const toStringForSame = (tiles: readonly Tile[]) => {
-  if (tiles[0].t === TYPE.BACK) return tiles.join("");
-  const numbers = tiles.map((v) => v.toString().slice(0, -1)).join("");
-  return `${numbers}${tiles[0].t}`;
-};
-
-const toStringForHand = (tiles: readonly Tile[]) => {
-  if (tiles.length == 0) return "";
-  let preType: Type = tiles[0].t;
-  let ret = "";
-  for (const tile of tiles) {
-    const type = tile.t;
-    const nop =
-      type == TYPE.BACK ? tile.toString() : tile.toString().slice(0, -1);
-
-    if (type != preType) if (preType != TYPE.BACK) ret += preType;
-
-    preType = type;
-    ret += nop;
-  }
-
-  const last = tiles.at(-1)!;
-  if (last.t != TYPE.BACK) ret += last.t;
-  return ret;
-};
+/** 同じ牌種が続く間は、牌種の文字を最後の 1 枚にだけ付ける。 */
+const tilesToString = (tiles: readonly Tile[]) =>
+  tiles
+    .map((tile, i) => {
+      const s = tile.toString();
+      const continues = tile.t != TYPE.BACK && tiles[i + 1]?.t == tile.t;
+      return continues ? s.slice(0, -1) : s;
+    })
+    .join("");
 
 export class BlockChi extends Block {
   constructor(tiles: readonly [Tile, Tile, Tile]) {
@@ -227,10 +212,6 @@ export class BlockChi extends Block {
 
   static from(s: string) {
     return Block.deserialize({ tiles: s, type: BLOCK.CHI }) as BlockChi;
-  }
-
-  toString(): string {
-    return toStringForSame(this.tiles);
   }
 }
 
@@ -241,10 +222,6 @@ export class BlockPon extends Block {
 
   static from(s: string) {
     return Block.deserialize({ tiles: s, type: BLOCK.PON }) as BlockPon;
-  }
-
-  toString(): string {
-    return toStringForSame(this.tiles);
   }
 }
 
@@ -273,13 +250,6 @@ export class BlockAnKan extends Block {
   }
 
   /**
-   * ブロックを構成する全て表向きの牌の配列を返す。
-   */
-  get tiles() {
-    return super.tiles;
-  }
-
-  /**
    * ブロックを構成する裏返しの牌を含む牌の配列を返す。
    */
   get tilesWithBack() {
@@ -293,7 +263,7 @@ export class BlockAnKan extends Block {
   }
 
   toString(): string {
-    return toStringForHand(this.tilesWithBack);
+    return tilesToString(this.tilesWithBack);
   }
 }
 
@@ -304,10 +274,6 @@ export class BlockDaiKan extends Block {
 
   static from(s: string) {
     return Block.deserialize({ tiles: s, type: BLOCK.DAI_KAN }) as BlockDaiKan;
-  }
-
-  toString(): string {
-    return toStringForSame(this.tiles);
   }
 }
 
@@ -336,20 +302,12 @@ export class BlockShoKan extends Block {
     tiles.splice(idx, 0, t.clone({ add: OP.HORIZONTAL }));
     return new BlockShoKan(tiles);
   }
-
-  toString(): string {
-    return toStringForSame(this.tiles);
-  }
 }
 
 export class BlockPair extends Block {
   constructor(tile1: Tile, tile2: Tile) {
     super([tile1, tile2], BLOCK.PAIR);
   }
-  toString(): string {
-    return toStringForSame(this.tiles);
-  }
-
   static from(s: string) {
     return Block.deserialize({ tiles: s, type: BLOCK.PAIR }) as BlockPair;
   }
@@ -363,10 +321,6 @@ export class BlockThree extends Block {
   static from(s: string) {
     return Block.deserialize({ tiles: s, type: BLOCK.THREE }) as BlockThree;
   }
-
-  toString(): string {
-    return toStringForSame(this.tiles);
-  }
 }
 
 export class BlockRun extends Block {
@@ -376,10 +330,6 @@ export class BlockRun extends Block {
 
   static from(s: string) {
     return Block.deserialize({ tiles: s, type: BLOCK.RUN }) as BlockRun;
-  }
-
-  toString(): string {
-    return toStringForSame(this.tiles);
   }
 }
 
@@ -394,10 +344,6 @@ export class BlockIsolated extends Block {
       type: BLOCK.ISOLATED,
     }) as BlockIsolated;
   }
-
-  toString(): string {
-    return this.tiles[0].toString();
-  }
 }
 
 /**
@@ -411,10 +357,6 @@ export class BlockHand extends Block {
   static from(s: string) {
     return Block.deserialize({ tiles: s, type: BLOCK.HAND }) as BlockHand;
   }
-
-  toString(): string {
-    return toStringForHand(this.tiles);
-  }
 }
 
 /**
@@ -427,26 +369,14 @@ export class BlockOther extends Block {
 
   toString(): string {
     if (this.is(BLOCK.IMAGE_DISCARD)) return this.tiles.join("");
-    return toStringForHand(this.tiles);
+    return tilesToString(this.tiles);
   }
 }
 
 const blockWrapper = (
   tiles: readonly Tile[],
   type: BlockType
-):
-  | Block
-  | BlockChi
-  | BlockPon
-  | BlockAnKan
-  | BlockDaiKan
-  | BlockShoKan
-  | BlockPair
-  | BlockRun
-  | BlockThree
-  | BlockHand
-  | BlockIsolated
-  | BlockOther => {
+): Block => {
   switch (type) {
     case BLOCK.CHI: {
       const h = tiles.find((t) => t.has(OP.HORIZONTAL));
@@ -488,12 +418,10 @@ function detectBlockType(tiles: readonly Tile[]): BlockType {
 
   const isAllSame = tiles.every((v) => v.equals(tiles[0]));
   const numHorizontals = tiles.filter((v) => v.has(OP.HORIZONTAL)).length;
-  const numTsumoDora = tiles.filter(
-    (v) => v.has(OP.TSUMO) || v.has(OP.IMAGE_DORA)
-  ).length;
   const numBacks = tiles.filter((v) => v.t == TYPE.BACK).length;
 
-  if (numTsumoDora > 0) return BLOCK.UNKNOWN;
+  if (tiles.some((v) => v.has(OP.TSUMO) || v.has(OP.IMAGE_DORA)))
+    return BLOCK.UNKNOWN;
 
   if (numHorizontals == 0 && numBacks == 0) return BLOCK.HAND;
 
@@ -509,18 +437,12 @@ function detectBlockType(tiles: readonly Tile[]): BlockType {
     if (numHorizontals == 2) return BLOCK.SHO_KAN;
   }
 
-  // ここに来る時点で numTsumoDora は 0（先頭で UNKNOWN として返している）
   return BLOCK.IMAGE_DISCARD;
 }
 
 function isConsecutiveSequence(rtiles: readonly Tile[]): boolean {
-  const tiles = [...rtiles].sort(compareTiles);
-  if (tiles.some((t) => tiles[0].t != t.t)) return false;
-  const numbers = tiles.map((t) => t.n);
-  for (let i = 0; i < numbers.length - 1; i++) {
-    if (numbers[i] != numbers[i + 1] - 1) return false;
-  }
-  return true;
+  const [first, ...rest] = [...rtiles].sort(compareTiles);
+  return rest.every((t, i) => t.t == first.t && t.n == first.n + i + 1);
 }
 
 /**
@@ -532,8 +454,6 @@ export const makeBlocks = (
 ): readonly Block[] => {
   let cluster: Tile[] = [];
   const res: Block[] = [];
-
-  if (tiles.length == 0) return res;
 
   // 区切り文字が先頭にある/連続している場合に牌ゼロ枚のブロックを作らない。
   // 空のブロックは描画時に tiles[0] を参照して落ちる。

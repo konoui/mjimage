@@ -1,5 +1,4 @@
 import {
-  OP,
   TYPE,
   WIND,
   Wind,
@@ -7,7 +6,7 @@ import {
   prevWind,
 } from "../core/";
 import { Block, BlockAnKan, BlockShoKan, Tile } from "../core";
-import { Hand } from "../calculator";
+import { Hand, tilesFromHand } from "../calculator";
 import { DistributeEvent, EventHandler, PlayerEvent } from "./events";
 import { PlaceManager, ScoreManager, Counter } from "./managers";
 import { IRiver, River } from "./river";
@@ -77,6 +76,8 @@ export abstract class BaseActor {
       case "CHOICE_AFTER_DRAWN":
       case "CHOICE_FOR_CHAN_KAN":
       case "CHOICE_FOR_REACH_ACCEPTANCE":
+      case "TSUMO":
+      case "RON":
         break;
       case "DISTRIBUTE": {
         // 局の初期化はここに集める
@@ -94,10 +95,7 @@ export abstract class BaseActor {
         this._doraIndicators = [doraIndicator];
 
         this.counter.dec(doraIndicator);
-        for (const w of Object.values(WIND)) {
-          if (w != e.wind) continue;
-          this.counter.dec(...this.hand(w).hands);
-        }
+        this.counter.dec(...this.hand(e.wind).hands);
         break;
       }
       case "DRAW": {
@@ -112,25 +110,15 @@ export abstract class BaseActor {
       }
       case "PON":
       case "CHI":
-      case "DAI_KAN": {
-        const block = Block.deserialize(e.block);
-        this.hands[e.iam].call(block);
-        if (e.iam != e.wind)
-          this.counter.dec(...block.tiles.filter((t) => !t.has(OP.HORIZONTAL)));
-        break;
-      }
-      case "SHO_KAN": {
-        const block = BlockShoKan.from(e.block.tiles);
-        this.hands[e.iam].kan(block);
-        if (e.iam != e.wind)
-          this.counter.dec(block.tiles.filter((t) => t.has(OP.HORIZONTAL))[0]);
-        break;
-      }
+      case "DAI_KAN":
+      case "SHO_KAN":
       case "AN_KAN": {
-        const block = BlockAnKan.from(e.block.tiles);
-        this.hands[e.iam].kan(block);
-        if (e.iam != e.wind)
-          this.counter.dec(...block.tiles.filter((t) => !t.has(OP.HORIZONTAL)));
+        const block = Block.deserialize(e.block);
+        const hand = this.hands[e.iam];
+        if (block instanceof BlockAnKan || block instanceof BlockShoKan)
+          hand.kan(block);
+        else hand.call(block);
+        if (e.iam != e.wind) this.counter.dec(...tilesFromHand(block));
         break;
       }
       case "REACH": {
@@ -152,10 +140,6 @@ export abstract class BaseActor {
         this.counter.dec(doraIndicator);
         break;
       }
-      case "TSUMO":
-        break;
-      case "RON":
-        break;
       case "END_GAME":
         switch (e.subType) {
           case "NINE_TERMINALS":
@@ -204,10 +188,9 @@ export class Observer extends BaseActor {
 
     switch (e.type) {
       case "DISTRIBUTE":
-        let ready = true;
-        for (const w of Object.values(WIND))
-          ready &&= this.hand(w).get(TYPE.BACK, 0) == 0;
-        if (!ready) break;
+        // 4 家ぶんの配牌が揃ってから出す。
+        if (Object.values(this.hands).some((h) => h.get(TYPE.BACK, 0) > 0))
+          break;
         this.logger.debug(
           `DISTRIBUTE:`,
           `round: ${this.placeManager.round}`,
@@ -222,44 +205,24 @@ export class Observer extends BaseActor {
           );
         break;
       case "DRAW":
-        this.logger.debug(
-          `${this.placeManager.playerID(e.iam)}(${e.iam})`,
-          `draw: ${this.hand(e.iam).drawn}`,
-          `hand: ${this.hand(e.iam).toString()}`
-        );
+        this.logHand(e.iam, `draw: ${this.hand(e.iam).drawn}`);
         break;
       case "DISCARD":
-        this.logger.debug(
-          `${this.placeManager.playerID(e.iam)}(${e.iam})`,
-          `discard: ${e.tile.toString()}`,
-          `hand: ${this.hand(e.iam).toString()}`
-        );
+        this.logHand(e.iam, `discard: ${e.tile}`);
         break;
       case "CHI":
       case "PON":
       case "DAI_KAN":
       case "AN_KAN":
       case "SHO_KAN":
-        this.logger.debug(
-          `${this.placeManager.playerID(e.iam)}(${e.iam})`,
-          `call: ${e.block.tiles}`,
-          `hand: ${this.hand(e.iam).toString()}`
-        );
+        this.logHand(e.iam, `call: ${e.block.tiles}`);
         break;
       case "REACH":
-        this.logger.debug(
-          `${this.placeManager.playerID(e.iam)}(${e.iam})`,
-          `reach: ${e.tile}`,
-          `hand: ${this.hand(e.iam).toString()}`
-        );
+        this.logHand(e.iam, `reach: ${e.tile}`);
         break;
       case "TSUMO":
       case "RON":
-        this.logger.debug(
-          `${this.placeManager.playerID(e.iam)}(${e.iam})`,
-          `ron/tsumo: ${JSON.stringify(e.ret, null, 2)}`,
-          `hand: ${this.hand(e.iam).toString()}`
-        );
+        this.logHand(e.iam, `ron/tsumo: ${JSON.stringify(e.ret, null, 2)}`);
         break;
       case "END_GAME":
         for (const w of Object.values(WIND)) {
@@ -277,5 +240,14 @@ export class Observer extends BaseActor {
           `sticks: ${JSON.stringify(this.placeManager.sticks, null, 2)}`
         );
     }
+  }
+
+  /** 誰が何をして、手牌がどうなったかを 1 行で出す。 */
+  private logHand(w: Wind, action: string) {
+    this.logger.debug(
+      `${this.placeManager.playerID(w)}(${w})`,
+      action,
+      `hand: ${this.hand(w).toString()}`
+    );
   }
 }

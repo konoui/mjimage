@@ -5,10 +5,10 @@
 
 export const FONT_FAMILY = "MS Gothic, sans-serif";
 
-// 0.8 results sum of 4 string
 export const TILE_CONTEXT = {
   WIDTH: 66,
   HEIGHT: 90,
+  /** 注記（(ドラ)/(ツモ)）のために牌の右へ確保する幅。牌の幅に対する比率。 */
   TEXT_SCALE: 0.8,
   BLOCK_MARGIN_SCALE: 0.3,
 } as const;

@@ -350,6 +350,24 @@ describe("役ごとの判定/役満", () => {
       lastTile: new Tile(TYPE.S, 1),
       want: [{ name: "清老頭", han: 13, isYakuman: true }],
     },
+    "清老頭/東の対子があると混老頭": {
+      input: "111m999m111p11z,-999s",
+      lastTile: new Tile(TYPE.M, 1),
+      want: [
+        { name: "対々和", han: 2 },
+        { name: "混老頭", han: 2 },
+      ],
+      notWant: ["清老頭"],
+    },
+    "清老頭/東を含む七対子は混老頭": {
+      input: "1199m1199p1199s11z",
+      lastTile: new Tile(TYPE.M, 1),
+      want: [
+        { name: "七対子", han: 2 },
+        { name: "混老頭", han: 2 },
+      ],
+      notWant: ["清老頭"],
+    },
     四槓子: {
       input: "55m,_11m_,_22m_,_33m_,_44m_",
       lastTile: new Tile(TYPE.M, 5),

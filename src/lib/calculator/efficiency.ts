@@ -1,7 +1,7 @@
 import { OP, Type, Tile } from "../core";
 import { MutableCounts } from "./counts";
 import { Hand } from "./hand";
-import { shantenOf, standardShantenOf } from "./shanten";
+import { GroupingsMemo, shantenOf, standardShantenOf } from "./shanten";
 import { forHand } from "./tile";
 
 export interface SerializedTileAnalysis {
@@ -45,33 +45,33 @@ export const calcEffectiveTiles = (
   const w = MutableCounts.of(hand);
   const map = new Map<string, TileAnalysis>();
   let minShanten = Number.POSITIVE_INFINITY;
-  for (const t of choices) {
-    const c = w.without([t], () => effectiveTilesOf(w, options));
+  const shantenFn = shantenFnOf(options);
+  const memo: GroupingsMemo = new Map();
+  // 同じ牌はどれを切っても結果が同じなので、1 つに畳む。
+  const uniqueChoices = new Map(choices.map((t) => [t.toString(), t]));
+  for (const t of uniqueChoices.values()) {
+    const c = w.without([t], () =>
+      // 1 枚引いて減るシャンテン数は高々 1 なので、最小に届かない打牌は調べない。
+      shantenFn(w, memo) - 1 > minShanten
+        ? null
+        : effectiveTilesOf(w, options, memo),
+    );
+    if (c == null || c.shanten > minShanten) continue;
+    if (c.shanten < minShanten) {
+      map.clear();
+      minShanten = c.shanten;
+    }
     // convert 0 and remove operators
     // arrangeRed の場合は赤も通常の牌として扱うため、赤の印を残さない。
     const keepRed = !options?.arrangeRed && t.has(OP.RED);
-    const da = keepRed
-      ? t.clone({ removeAll: true, add: OP.RED })
-      : t.clone({ removeAll: true });
-    if (c.shanten < minShanten) {
-      map.clear();
-      map.set(da.toString(), {
-        shanten: c.shanten,
-        effectiveTiles: c.effectiveTiles,
-        tile: da,
-      });
-      // update
-      minShanten = c.shanten;
-    } else if (c.shanten == minShanten) {
-      map.set(da.toString(), {
-        shanten: c.shanten,
-        effectiveTiles: c.effectiveTiles,
-        tile: da,
-      });
-    }
+    const tile = t.clone({ removeAll: true, add: keepRed ? OP.RED : [] });
+    map.set(tile.toString(), { ...c, tile });
   }
   return Array.from(map.values());
 };
+
+const shantenFnOf = (options?: { standardTypeOnly?: boolean }) =>
+  options?.standardTypeOnly ? standardShantenOf : shantenOf;
 
 /**
  * ツモ前の13枚の手配から、有効牌の一覧とシャンテン数を返す
@@ -91,7 +91,9 @@ const effectiveTilesOf = (
     standardTypeOnly?: boolean;
     typeFilter?: readonly Type[];
   },
+  memo: GroupingsMemo = new Map(),
 ) => {
+  const shantenFn = shantenFnOf(options);
   let r = Number.POSITIVE_INFINITY;
   let effectiveTiles: Tile[] = [];
 
@@ -101,9 +103,7 @@ const effectiveTilesOf = (
   })) {
     if (w.get(t, n) >= 4) continue;
     const tile = new Tile(t, n);
-    const s = w.with([tile], () =>
-      options?.standardTypeOnly ? standardShantenOf(w) : shantenOf(w),
-    );
+    const s = w.with([tile], () => shantenFn(w, memo));
 
     if (s < r) {
       r = s;

@@ -42,29 +42,17 @@ export class Hand {
   private init(input: string | readonly Block[], allowBackBlock: boolean) {
     const blocks =
       typeof input === "string" ? new Parser(input).parse() : input;
+    const isAllBack =
+      typeof input === "string" && [...input].every((v) => v === TYPE.BACK);
     for (const b of blocks) {
-      if (b.isCalled()) {
-        this.data.called = [...this.called, b];
-        continue;
-      } else if (b.is(BLOCK.TSUMO)) {
+      if (b.isCalled()) this.data.called = [...this.called, b];
+      else if (b.is(BLOCK.TSUMO)) {
         const t = b.tiles[0];
         this.inc([t]);
         this.data.tsumo = t;
-        continue;
-      } else if (b.is(BLOCK.HAND)) {
+      } else if (b.is(BLOCK.HAND) || isAllBack || allowBackBlock)
         this.inc(b.tiles);
-        continue;
-      } else if (
-        typeof input === "string" &&
-        input.split("").every((v) => v === TYPE.BACK)
-      ) {
-        this.inc(b.tiles);
-        continue;
-      } else if (allowBackBlock) {
-        this.inc(b.tiles);
-        continue;
-      }
-      throw new Error(`unexpected block ${b.type} ${b.toString()}`);
+      else throw new Error(`unexpected block ${b.type} ${b.toString()}`);
     }
   }
   /**

@@ -1,36 +1,11 @@
 import { eventmit } from "eventmit";
 import { Wind, Round } from "../core/constants";
-import { SerializedBlock } from "../core";
+import { SerializedBlock, windNumber } from "../core";
 import { SerializedTileAnalysis, SerializedWinResult } from "../calculator";
-
-type Event =
-  | CallEvent
-  | "DRAW"
-  | "CHOICE_AFTER_DRAWN"
-  | "CHOICE_AFTER_DISCARDED"
-  | "CHOICE_AFTER_CALLED"
-  | "CHOICE_FOR_CHAN_KAN"
-  | "CHOICE_FOR_REACH_ACCEPTANCE"
-  | "REACH_ACCEPTED"
-  | "DISTRIBUTE"
-  | "NEW_DORA"
-  | "END_GAME";
-
-type ChoiceEvent =
-  | "PON"
-  | "CHI"
-  | "RON"
-  | "DISCARD"
-  | "TSUMO"
-  | "REACH"
-  | "AN_KAN"
-  | "SHO_KAN"
-  | "DAI_KAN"
-  | "DRAWN_GAME_BY_NINE_TERMINALS";
 
 export interface DistributeEvent {
   id: string;
-  type: Extract<Event, "DISTRIBUTE">;
+  type: "DISTRIBUTE";
   hands: { readonly [w in Wind]: string };
   wind: Wind;
   doraIndicator: string;
@@ -43,7 +18,7 @@ export interface DistributeEvent {
 
 export interface EndEvent {
   id: string;
-  type: Extract<Event, "END_GAME">;
+  type: "END_GAME";
   subType:
     | "WIN_GAME"
     | "DRAWN_GAME"
@@ -51,8 +26,14 @@ export interface EndEvent {
     | "FOUR_WINDS"
     | "NINE_TERMINALS";
   wind: Wind;
+  /** 精算後の点数。`deltas` は反映済み。 */
   scores: { readonly [key: string]: number };
+  /**
+   * 精算後に場に残る供託。流局では、この局で増えた本場（`dead`）も含む。
+   * あがりでは常に 0 で、親があがって増えた本場は次の局の DISTRIBUTE で届く。
+   */
   sticks: { readonly reach: number; readonly dead: number };
+  /** この局の終わりに動いた点数。 */
   deltas: { readonly [w in Wind]: number };
   hands: { readonly [w in Wind]: string };
   shouldContinue: boolean;
@@ -60,7 +41,7 @@ export interface EndEvent {
 
 export interface CallEvent {
   id: string;
-  type: Extract<ChoiceEvent, "PON" | "CHI" | "AN_KAN" | "SHO_KAN" | "DAI_KAN">;
+  type: "PON" | "CHI" | "AN_KAN" | "SHO_KAN" | "DAI_KAN";
   iam: Wind;
   wind: Wind;
   block: SerializedBlock;
@@ -68,7 +49,7 @@ export interface CallEvent {
 
 export interface RonEvent {
   id: string;
-  type: Extract<ChoiceEvent, "RON">;
+  type: "RON";
   iam: Wind;
   wind: Wind;
   ret: SerializedWinResult;
@@ -77,7 +58,7 @@ export interface RonEvent {
 
 export interface TsumoEvent {
   id: string;
-  type: Extract<ChoiceEvent, "TSUMO">;
+  type: "TSUMO";
   iam: Wind;
   wind: Wind;
   lastTile: string;
@@ -86,7 +67,7 @@ export interface TsumoEvent {
 
 export interface DiscardEvent {
   id: string;
-  type: Extract<ChoiceEvent, "DISCARD">;
+  type: "DISCARD";
   iam: Wind;
   wind: Wind;
   tile: string;
@@ -94,7 +75,7 @@ export interface DiscardEvent {
 
 export interface DrawEvent {
   id: string;
-  type: Extract<Event, "DRAW">;
+  type: "DRAW";
   /** カンの後の嶺上牌なら "kan"。EndEvent.subType と大文字小文字を揃えてある。 */
   subType?: "kan";
   iam: Wind;
@@ -104,7 +85,7 @@ export interface DrawEvent {
 
 export interface ReachEvent {
   id: string;
-  type: Extract<ChoiceEvent, "REACH">;
+  type: "REACH";
   tile: string;
   iam: Wind;
   wind: Wind;
@@ -112,21 +93,21 @@ export interface ReachEvent {
 
 export interface ReachAcceptedEvent {
   id: string;
-  type: Extract<Event, "REACH_ACCEPTED">;
+  type: "REACH_ACCEPTED";
   wind: Wind;
   reacherInfo: { readonly wind: Wind; readonly tile: string };
 }
 
 export interface NewDoraEvent {
   id: string;
-  type: Extract<Event, "NEW_DORA">;
+  type: "NEW_DORA";
   doraIndicator: string;
   wind: Wind;
 }
 
 export interface ChoiceAfterDrawnEvent {
   id: string;
-  type: Extract<Event, "CHOICE_AFTER_DRAWN">;
+  type: "CHOICE_AFTER_DRAWN";
   wind: Wind;
   drawerInfo: { readonly wind: Wind; readonly tile: string };
   choices: DrawChoice;
@@ -134,7 +115,7 @@ export interface ChoiceAfterDrawnEvent {
 
 export interface ChoiceAfterDiscardedEvent {
   id: string;
-  type: Extract<Event, "CHOICE_AFTER_DISCARDED">;
+  type: "CHOICE_AFTER_DISCARDED";
   wind: Wind;
   discarterInfo: { readonly wind: Wind; readonly tile: string };
   choices: DiscardChoice;
@@ -142,7 +123,7 @@ export interface ChoiceAfterDiscardedEvent {
 
 export interface ChoiceForReachAcceptance {
   id: string;
-  type: Extract<Event, "CHOICE_FOR_REACH_ACCEPTANCE">;
+  type: "CHOICE_FOR_REACH_ACCEPTANCE";
   wind: Wind;
   reacherInfo: { readonly wind: Wind; readonly tile: string };
   choices: Pick<DiscardChoice, "RON">;
@@ -150,14 +131,14 @@ export interface ChoiceForReachAcceptance {
 
 export interface ChoiceAfterCalled {
   id: string;
-  type: Extract<Event, "CHOICE_AFTER_CALLED">;
+  type: "CHOICE_AFTER_CALLED";
   wind: Wind;
   choices: Pick<DrawChoice, "DISCARD">;
 }
 
 export interface ChoiceForChanKan {
   id: string;
-  type: Extract<Event, "CHOICE_FOR_CHAN_KAN">;
+  type: "CHOICE_FOR_CHAN_KAN";
   wind: Wind;
   callerInfo: { readonly wind: Wind; readonly tile: string };
   choices: Pick<DiscardChoice, "RON">;
@@ -276,7 +257,7 @@ export function orderByTurn<E extends { wind: Wind }>(
   from: Wind
 ): E[] {
   const distance = (w: Wind) =>
-    (Number(w[0]) - Number(from[0]) + 4) % 4 || 4; // 起点自身は最後
+    (windNumber(w) - windNumber(from) + 4) % 4 || 4; // 起点自身は最後
   return [...events].sort((a, b) => distance(a.wind) - distance(b.wind));
 }
 
@@ -337,27 +318,13 @@ export type EventHandlerFunc = (e: PlayerEvent) => void;
 export const createEventPipe = (): [EventHandler, EventHandler] => {
   const e1 = eventmit<PlayerEvent>();
   const e2 = eventmit<PlayerEvent>();
-  const p1 = {
-    emit: e1.emit,
-    on: (h: EventHandlerFunc) => e2.on(h),
-  };
-  const p2 = {
-    emit: e2.emit,
-    on: (h: EventHandlerFunc) => e1.on(h),
-  };
-  return [p1, p2];
+  return [
+    { emit: e1.emit, on: e2.on },
+    { emit: e2.emit, on: e1.on },
+  ];
 };
 
-export const createEventEmitter = () => {
-  const emitter = eventmit<PlayerEvent>();
-  const emit = (e: PlayerEvent) => {
-    emitter.emit(e);
-  };
-  const on = (h: EventHandlerFunc) => {
-    emitter.on(h);
-  };
-  return {
-    emit: emit,
-    on: on,
-  };
+export const createEventEmitter = (): EventHandler => {
+  const { emit, on } = eventmit<PlayerEvent>();
+  return { emit, on };
 };

@@ -10,8 +10,6 @@ interface InitializeConfig extends RenderOptions {
 
 const defaultQuerySelector = ".mjimage";
 const defaultScale = 1.6;
-const defaultResponsive = false;
-const defaultSvgSprite = false;
 const minPaiHeight = /*#__PURE__*/ Math.min(
   TILE_CONTEXT.WIDTH,
   TILE_CONTEXT.HEIGHT
@@ -28,11 +26,10 @@ export const initialize = (props: InitializeConfig = {}) => {
   const {
     querySelector = defaultQuerySelector,
     tableScale,
-    responsive = defaultResponsive,
+    responsive = false,
     ...renderOptions
   } = props;
   const handScale = renderOptions.scale ?? defaultScale;
-  const svgSprite = renderOptions.svgSprite ?? defaultSvgSprite;
   const selectors =
     typeof querySelector === "string" ? [querySelector] : querySelector;
 
@@ -52,8 +49,7 @@ export const initialize = (props: InitializeConfig = {}) => {
       target.textContent = ""; // remove first
 
       const style = window.getComputedStyle(target, null);
-      const fontSize = parseFloat(style.getPropertyValue("font-size"));
-      const textHeight = fontSize;
+      const textHeight = parseFloat(style.getPropertyValue("font-size"));
 
       const dparser = new DOMParser();
       try {
@@ -62,11 +58,7 @@ export const initialize = (props: InitializeConfig = {}) => {
           isTableInput(input) ? tableScale ?? handScale : handScale,
           textHeight
         );
-        const { svg, width, height } = render(input, {
-          ...renderOptions,
-          svgSprite,
-          scale: scale,
-        });
+        const { svg, width, height } = render(input, { ...renderOptions, scale });
         // レスポンシブでない場合だけ絶対値の大きさを与える。
         if (!responsive) svg.size(width, height);
 

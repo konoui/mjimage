@@ -42,10 +42,10 @@ export const parseYamlLikeStringInput = (input: string): RawTableInput => {
   const result: RawTableInput = {};
   assertKnownKeys(
     table.children,
-    [WIND.E, WIND.S, WIND.W, WIND.N, "board"],
+    [...Object.values(WIND), "board"],
     "table",
   );
-  for (const w of [WIND.E, WIND.S, WIND.W, WIND.N]) {
+  for (const w of Object.values(WIND)) {
     const section = table.children.get(w);
     if (section != null) result[w] = parseWindSection(section, w);
   }
@@ -84,9 +84,8 @@ const readTree = (input: string): ReadonlyMap<string, Section> => {
   // 番兵として、どの行よりも浅い深さの根を積んでおく。
   const stack = [{ indent: -1, children: root }];
   for (const line of tokenize(input)) {
-    while (stack.length > 1 && line.indent <= stack[stack.length - 1].indent)
-      stack.pop();
-    const parent = stack[stack.length - 1];
+    while (line.indent <= stack.at(-1)!.indent) stack.pop();
+    const parent = stack.at(-1)!;
     if (parent.children.has(line.key))
       throw new Error(`duplicated key: ${line.key}`);
 
@@ -130,14 +129,11 @@ const num = (node: Section, key: string): number | undefined => {
 // 風牌セクションをパース
 const parseWindSection = (node: Section, where: string): RawWindInput => {
   assertKnownKeys(node.children, ["hand", "discard", "score"], where);
-  const result: RawWindInput = {};
-  const hand = text(node, "hand");
-  const discard = text(node, "discard");
-  const score = num(node, "score");
-  if (hand != null) result.hand = hand;
-  if (discard != null) result.discard = discard;
-  if (score != null) result.score = score;
-  return result;
+  return {
+    hand: text(node, "hand"),
+    discard: text(node, "discard"),
+    score: num(node, "score"),
+  };
 };
 
 // ボードセクションをパース
@@ -147,23 +143,16 @@ const parseBoardSection = (node: Section): RawBoardInput => {
     ["dora_indicators", "round", "front", "sticks"],
     "board",
   );
-  const result: RawBoardInput = {};
-
-  const doraIndicators = text(node, "dora_indicators");
-  const round = text(node, "round");
-  const front = text(node, "front");
-  if (doraIndicators != null) result.doraIndicators = doraIndicators;
-  if (round != null) result.round = round as Round;
-  if (front != null) result.front = front as Wind;
-
   const sticks = node.children.get("sticks");
-  if (sticks != null) {
+  if (sticks != null)
     assertKnownKeys(sticks.children, ["reach", "dead"], "sticks");
-    result.sticks = {};
-    const reach = num(sticks, "reach");
-    const dead = num(sticks, "dead");
-    if (reach != null) result.sticks.reach = reach;
-    if (dead != null) result.sticks.dead = dead;
-  }
-  return result;
+  return {
+    doraIndicators: text(node, "dora_indicators"),
+    round: text(node, "round") as Round | undefined,
+    front: text(node, "front") as Wind | undefined,
+    sticks: sticks && {
+      reach: num(sticks, "reach"),
+      dead: num(sticks, "dead"),
+    },
+  };
 };

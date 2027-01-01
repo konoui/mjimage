@@ -123,6 +123,20 @@ describe("createTable layout", () => {
     expect((width - handWidth) / 2).toBeGreaterThanOrEqual(helper.tileWidth);
   });
 
+  // 河では注記（(ドラ)/(ツモ)）を描かない。文字のための隙間だけが空くことはない。
+  test("annotated tiles in a river are laid out like plain ones", () => {
+    const helper = new ImageHelper(helperConfig);
+    const draw = (river: string) =>
+      drawTable(helper, {
+        hands: seats(new Parser("1m").parse()),
+        discards: seats(
+          new Parser(river, { enableImplicitTsumoBlock: false }).tiles(),
+        ),
+        scoreBoard: baseScoreBoard,
+      });
+    expect(draw("t1md2m3m4m5m6m")).toStrictEqual(draw("123456m"));
+  });
+
   // 手牌が広い家があると卓も広がる。広がった分は中央の正方形が引き受ける
   // （外周の厚みが変わらないことは "rivers stay next to the hands" が見る）。
   test("the table grows with the widest hand", () => {

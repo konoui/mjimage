@@ -74,6 +74,16 @@ describe("TileSeparators", () => {
     expect(got).toStrictEqual(want);
   });
 
+  // 牌種は後ろに書かれるので、数字と牌種の間に入ったものも書いた順に並べる。
+  test.each([
+    { input: "1_2m", want: "1m _ 2m" },
+    { input: "12_m", want: "1m 2m _" },
+    { input: "12,3m", want: "1m 2m , 3m" },
+    { input: "1_2w", want: "1z _ 2z" },
+  ])("$input は書いた順に読む", ({ input, want }) => {
+    expect(new Parser(input).tileSeparators().map(String).join(" ")).toBe(want);
+  });
+
   test("暗黙のツモブロックを補う", () => {
     const p = new Parser("123s12t3p66m, 2-22m");
     const got = p.tileSeparators();

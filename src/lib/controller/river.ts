@@ -14,18 +14,13 @@ export interface IRiver {
 
 export class River implements IRiver {
   private all: DiscardEntry[] = [];
-  private byWind: Map<Wind, DiscardEntry[]> = new Map();
 
   discard(t: Tile, w: Wind) {
-    const entry: DiscardEntry = { w, t };
-    this.all.push(entry);
-    const arr = this.byWind.get(w);
-    if (arr) arr.push(entry);
-    else this.byWind.set(w, [entry]);
+    this.all.push({ w, t });
   }
 
   discards(w?: Wind): readonly DiscardEntry[] {
-    return w == undefined ? this.all : (this.byWind.get(w) ?? []);
+    return w == undefined ? this.all : this.all.filter((d) => d.w == w);
   }
 
   get lastTile(): DiscardEntry {
@@ -46,6 +41,5 @@ export class River implements IRiver {
 
   reset() {
     this.all = [];
-    this.byWind.clear();
   }
 }

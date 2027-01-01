@@ -1,5 +1,8 @@
-import { BLOCK, OP, TERMINAL_NUMBERS, TYPE, Block, Tile } from "../core";
+import { BLOCK, DRAGON_NUMBERS, TYPE, Block, Tile } from "../core";
 import { assert } from "../assert";
+import { getWinningTileBlockType, isTsumo } from "./block-util";
+import { isOrphan } from "./tile";
+import { WINNING_TILE_BLOCK_TYPE } from "./types";
 
 /**
  * 手牌の構成から符を計算する。
@@ -19,52 +22,33 @@ export const calcFu = (
   const myWind = ctx.myWind.n;
   const round = ctx.roundWind.n;
 
-  const lastBlock = h.find((b) =>
-    b.tiles.some((t) => t.has(OP.TSUMO) || t.has(OP.RON)),
-  );
-  assert(lastBlock != null, `hand does not have a winning tile: ${h.join("")}`);
   const isCalled = ctx.isCalled;
-  const isTsumo = lastBlock.tiles.some((t) => t.has(OP.TSUMO));
+  const tsumo = isTsumo(h);
 
-  // 刻子
-  const calcTriple = (b: Block, base: number) => {
-    const tile = b.tiles[0];
-    if (tile.t == TYPE.Z || TERMINAL_NUMBERS.includes(tile.n)) return base * 2;
-    else return base;
-  };
-
+  // 刻子・槓子。明刻の 2 符を基準に、槓子は 4 倍、暗刻と么九牌はそれぞれ 2 倍になる。
   for (const b of h) {
     if (!b.isTriplet()) continue;
-    if (b.is(BLOCK.THREE))
-      fu += calcTriple(b, b.tiles.some((t) => t.has(OP.RON)) ? 2 : 4);
-    else if (b.is(BLOCK.PON)) fu += calcTriple(b, 2);
-    else if (b.is(BLOCK.DAI_KAN) || b.is(BLOCK.SHO_KAN))
-      fu += calcTriple(b, 8);
-    else if (b.is(BLOCK.AN_KAN)) fu += calcTriple(b, 16);
+    fu +=
+      2 *
+      (b.isQuad() ? 4 : 1) *
+      (b.isConcealedTriplet() ? 2 : 1) *
+      (isOrphan(b.tiles[0]) ? 2 : 1);
   }
 
-  // 待ち
-  const calcLast = (b: Block) => {
-    if (b.is(BLOCK.THREE)) return 0; // シャンポン
-    if (b.is(BLOCK.PAIR)) return 2; // 単騎
-    const tiles = b.tiles;
-    const idx = tiles.findIndex((t) => t.has(OP.TSUMO) || t.has(OP.RON));
-    if (idx == 1)
-      return 2; // カンチャン
-    else if (idx == 0 && tiles[2].n == 9)
-      return 2; //ペンチャン
-    else if (idx == 2 && tiles[0].n == 1) return 2; //ペンチャン
-    return 0; // リャンメン
-  };
-
-  fu += calcLast(lastBlock);
+  // 待ち。単騎・嵌張・辺張に 2 符が付く。
+  const wait = getWinningTileBlockType(h);
+  if (
+    wait != WINNING_TILE_BLOCK_TYPE.RYANMEN &&
+    wait != WINNING_TILE_BLOCK_TYPE.SHANPON
+  )
+    fu += 2;
 
   // Pair
   const pair = h.find((b) => b.is(BLOCK.PAIR));
   assert(pair != null, `hand does not have a pair: ${h.join("")}`);
   const tile = pair.tiles[0];
   if (tile.t == TYPE.Z) {
-    if ([5, 6, 7].includes(tile.n)) fu += 2;
+    if (DRAGON_NUMBERS.includes(tile.n)) fu += 2;
     if (tile.n == round) fu += 2;
     // 連風対子は無効
     else if (tile.n == myWind) fu += 2;
@@ -73,8 +57,8 @@ export const calcFu = (
   // 平和は面前で符の付く要素が一つもない形。ここまでで基本符のままなら該当する。
   // 役としての判定は yaku.ts が符の値（ツモ 20 符 / ロン 30 符）から行う。
   const isPinfu = !isCalled && fu == base;
-  if (isTsumo && !isPinfu) fu += 2; // 平和以外のツモは2
-  if (!isTsumo && !isCalled) fu += 10; // 面前ロン
+  if (tsumo && !isPinfu) fu += 2; // 平和以外のツモは2
+  if (!tsumo && !isCalled) fu += 10; // 面前ロン
   if (isCalled && fu == base) fu = 30; // 鳴きの 20 は 30 になる
 
   return fu;

@@ -140,20 +140,12 @@ export class Tile {
     const t = override?.t ?? this.t;
     const n = override?.n ?? this.n;
 
+    const removed = [override?.remove ?? []].flat();
     const ops = override?.removeAll
       ? []
-      : this.ops.filter((v) =>
-          Array.isArray(override?.remove)
-            ? !override.remove.includes(v)
-            : override?.remove != v
-        );
-
-    const s = new Set([...ops]);
-    if (override?.add) {
-      if (Array.isArray(override.add)) override.add.forEach((op) => s.add(op));
-      else s.add(override.add);
-    }
-    return new Tile(t, n, Array.from(s));
+      : this.ops.filter((v) => !removed.includes(v));
+    // 重複の除去と並びの固定はコンストラクタが行う。
+    return new Tile(t, n, ops.concat(override?.add ?? []));
   }
 
   /**
@@ -204,7 +196,8 @@ function validateInput(input: string) {
  * 文字列を走査し、牌と区切り文字の並びを返す。
  *
  * 牌の数字は牌種（末尾の m/p/s/z/_ とそのエイリアス）が現れて初めて確定するので、
- * 確定するまでは cluster に溜めておく。
+ * 確定するまでは cluster に溜めておく。その間に現れた裏牌と区切り文字も、
+ * 先に出すと数字との順番が入れ替わる（`1_2m` の裏牌が先頭に来る）ので一緒に溜める。
  * 区切り文字はそのまま残す。ブロックへの組み立ては block.ts が行う。
  */
 export const scanTileSeparators = (
@@ -212,7 +205,7 @@ export const scanTileSeparators = (
 ): readonly (Tile | Separator)[] => {
   const l = new Lexer(input);
   const res: (Tile | Separator)[] = [];
-  let cluster: TileBase[] = [];
+  let cluster: (TileBase | Tile | Separator)[] = [];
 
   validateInput(input);
   for (;;) {
@@ -220,48 +213,39 @@ export const scanTileSeparators = (
     const char = l.char;
     if (char === l.eof) break;
 
-    if (char == INPUT_SEPARATOR) {
-      res.push(INPUT_SEPARATOR);
-      l.readChar(); // for continue
-      continue;
-    }
-
-    const resolved = resolveType(char, cluster);
-    if (resolved != null) {
-      if (resolved.type == TYPE.BACK) {
-        res.push(new Tile(resolved.type, 0));
-        l.readChar(); // for continue
-        continue;
-      }
-
-      res.push(...makeTiles(resolved.cluster, resolved.type));
-      cluster = []; // clear for zero length slice
-      l.readChar(); // for continue
-      continue;
+    const resolved = resolveType(char, cluster.length > 0);
+    if (char == INPUT_SEPARATOR || resolved?.type == TYPE.BACK) {
+      const v = char == INPUT_SEPARATOR ? char : new Tile(TYPE.BACK, 0);
+      (cluster.length > 0 ? cluster : res).push(v);
+    } else if (resolved != null) {
+      res.push(
+        ...cluster.map((v) => (isTileBase(v) ? makeTile(v, resolved) : v))
+      );
+      cluster = [];
     } else {
       const t = operatorTileAt(l);
-      if (t != null) {
-        cluster.push(t);
-        l.readChar(); // for continue
-        continue;
-      }
-      const n = numberOf(char);
+      const n = t?.n ?? numberOf(char);
       if (n == null) throw new Error(`expected a number but got: ${char}`);
-      // dummy type
-      cluster.push({ n });
+      cluster.push(t ?? { n });
     }
     l.readChar();
   }
 
   if (cluster.length > 0)
-    throw new Error(`unexpected remaining values: ${cluster.toString()}`);
+    throw new Error(
+      `unexpected remaining values: ${cluster.filter(isTileBase).map((v) => v.n).join(",")}`
+    );
   return res;
 };
 
+/** 牌種がまだ決まっていない数字であれば true を返す。 */
+const isTileBase = (v: TileBase | Tile | Separator): v is TileBase =>
+  typeof v != "string" && !(v instanceof Tile);
+
 /**
  * 牌種が確定した時点で値域を検証する。
- * パース中は型が未確定のプレースホルダ（TYPE.BACK）を使うため、数字だけでは
- * 8z のような存在しない牌を弾けない。ここが利用者の入力に対する唯一の関門になる。
+ * 牌種は末尾で初めて決まるので、数字を読んだ時点では 8z のような存在しない牌を
+ * 弾けない。ここが利用者の入力に対する唯一の関門になる。
  */
 function validateTile(tile: Tile) {
   const numbers: readonly number[] = TILE_NUMBERS[tile.t];
@@ -274,17 +258,14 @@ function validateTile(tile: Tile) {
     );
 }
 
-function makeTiles(
-  cluster: readonly TileBase[],
-  k: Type
-): readonly (Tile | Separator)[] {
-  return cluster.map((v) => {
-    let tile = new Tile(k, v.n, v.ops);
-    validateTile(tile);
-    // convert 0 alias to red operator
-    if (tile.isNum() && tile.n == 0) tile = tile.clone({ n: 5, add: OP.RED });
-    return tile;
-  });
+/** 牌種の決まった数字から牌を作る。 */
+function makeTile(v: TileBase, { type, offset }: ResolvedType): Tile {
+  const tile = new Tile(type, v.n + offset, v.ops);
+  validateTile(tile);
+  // convert 0 alias to red operator
+  return tile.isNum() && tile.n == 0
+    ? tile.clone({ n: 5, add: OP.RED })
+    : tile;
 }
 
 /**
@@ -297,24 +278,19 @@ function aliasOffset(c: string): number | null {
   return null;
 }
 
+/** 牌種と、数字に足す値（エイリアスで書かれた字牌を 1z-7z の位置へ寄せる）。 */
+type ResolvedType = { type: Type; offset: number };
+
 /**
- * 文字が牌種（またはそのエイリアス）であれば、牌種と確定した牌の配列を返す。
- * エイリアスの場合は数字を字牌の位置へ寄せた新しい配列を返す（入力は書き換えない）。
+ * 文字が牌種（またはそのエイリアス）であれば返す。
+ * 数字が先行していない w/d は牌種として扱わない。
  */
-function resolveType(
-  c: string,
-  cluster: readonly TileBase[]
-): { type: Type; cluster: readonly TileBase[] } | null {
+function resolveType(c: string, hasNumbers: boolean): ResolvedType | null {
   const type = tileTypeOf(c);
-  if (type != null) return { type, cluster };
+  if (type != null) return { type, offset: 0 };
 
   const offset = aliasOffset(c);
-  // 数字が先行していない w/d は牌種として扱わない
-  if (offset == null || cluster.length == 0) return null;
-  return {
-    type: TYPE.Z,
-    cluster: cluster.map((t) => ({ ...t, n: t.n + offset })),
-  };
+  return offset == null || !hasNumbers ? null : { type: TYPE.Z, offset };
 }
 
 /**
@@ -348,12 +324,11 @@ function operatorTileAt(l: Lexer): TileBase | null {
     if (n == null) return null;
 
     for (const _ of found) l.readChar();
-    const tile = new Tile(TYPE.BACK, n, found);
-    if (tile.has(OP.RED) && tile.n != 5)
+    if (found.includes(OP.RED) && n != 5)
       throw new Error(`red dora operator can only be used with 5, got: ${n}`);
-    if (tile.has(OP.IMAGE_DORA) && tile.has(OP.TSUMO))
+    if (found.includes(OP.IMAGE_DORA) && found.includes(OP.TSUMO))
       throw new Error(`cannot specify both dora and tsumo operators`);
-    return tile;
+    return { n, ops: found };
   }
   throw new Error(
     `too many operators for a tile: ${found.join("")} in ${l.input}`

@@ -1,6 +1,6 @@
 import { assert } from "../assert";
 import { OP, TYPE, Type, Wind } from "../core/constants";
-import { Tile } from "../core";
+import { Tile, windNumber } from "../core";
 import { TileAnalysis } from "../calculator";
 import { Counter } from "./managers";
 
@@ -48,9 +48,6 @@ export interface PriorityContext {
 /** 役牌（自風・場風・三元牌）の重み。 */
 const YAKUHAI_WEIGHT = 2;
 
-/** 風（`1z` など）が表す字牌の数字を返す。 */
-const windNumber = (w: Wind) => Number(w[0]);
-
 /** 自風・場風・三元牌のいずれかなら true を返す。 */
 const isYakuhai = (t: Tile, ctx: PriorityContext) => {
   if (t.t != TYPE.Z) return false;
@@ -82,26 +79,15 @@ const remaining = (c: Counter, t: Type, n: number) => {
 export function analyzePlayerEfficiency(
   counter: Counter,
   analyses: readonly TileAnalysis[]
-) {
-  const playerAnalyses: PlayerTileAnalysis[] = [];
-  for (const s of analyses) {
-    let sum = 0;
-    const pairs: { tile: Tile; count: number }[] = [];
-    for (const c of s.effectiveTiles) {
-      pairs.push({
-        tile: c.clone(),
-        count: counter.get(c),
-      });
-      sum += counter.get(c);
-    }
-    playerAnalyses.push({
-      sum: sum,
-      tile: s.tile,
-      effectiveTiles: pairs,
-      shanten: s.shanten,
-    });
-  }
-  return playerAnalyses;
+): PlayerTileAnalysis[] {
+  return analyses.map(({ tile, shanten, effectiveTiles }) => {
+    const counted = effectiveTiles.map((t) => ({
+      tile: t,
+      count: counter.get(t),
+    }));
+    const sum = counted.reduce((acc, v) => acc + v.count, 0);
+    return { sum, tile, effectiveTiles: counted, shanten };
+  });
 }
 
 /**
@@ -156,8 +142,8 @@ function calcPriority(
   const right = Math.min(np1, np2); // n+2
   // 5m から 4m を引き 456m を作るには 4m 残り枚数と 6m の残り枚数の小さい方が有効数となる
   const cc = Math.min(np1, nm1);
-  const centerLeft = Math.max(left, cc); // n-1;
-  const centerRight = Math.max(cc, right); // n-2;
+  const centerLeft = Math.max(left, cc); // n-1
+  const centerRight = Math.max(cc, right); // n+1
 
   let v = 0;
   v += same * weight(tile, doras);

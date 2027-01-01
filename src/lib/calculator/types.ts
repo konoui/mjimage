@@ -64,6 +64,7 @@ export interface WinningHand {
   fu: number;
   yakus: readonly Yaku[];
   han: number;
+  /** 役満の役が付いていれば true。数え役満では付かない。 */
   isYakuman?: boolean;
   metadata: {
     winningTileBlockType: (typeof WINNING_TILE_BLOCK_TYPE)[keyof typeof WINNING_TILE_BLOCK_TYPE];

@@ -1,7 +1,6 @@
 import {
   HONOR_NUMBERS,
   OP,
-  TERMINAL_NUMBERS,
   TYPE,
   Type,
   Tile,
@@ -19,9 +18,8 @@ import {
   buildBlockKey,
   findTilePositions,
   replaceTiles,
-  TilePosition,
 } from "./block-util";
-import { forHand } from "./tile";
+import { ORPHAN_KEYS, forHand } from "./tile";
 
 /**
  * あがりの形になりうる手牌の構成の配列を返す。あがり牌は考慮されない。
@@ -67,16 +65,12 @@ export const decomposeThirteenOrphans = (
 ): readonly (readonly Block[])[] => {
   const ret: Block[] = [];
   let foundPairs = false;
-  for (const t of Object.values(TYPE)) {
-    if (t == TYPE.BACK) continue;
-    const nn = t == TYPE.Z ? HONOR_NUMBERS : TERMINAL_NUMBERS;
-    for (const n of nn) {
-      if (w.get(t, n) == 1) ret.push(new BlockIsolated(new Tile(t, n)));
-      else if (w.get(t, n) == 2 && foundPairs == false) {
-        ret.unshift(new BlockPair(new Tile(t, n), new Tile(t, n)));
-        foundPairs = true;
-      } else return [];
-    }
+  for (const [t, n] of ORPHAN_KEYS) {
+    if (w.get(t, n) == 1) ret.push(new BlockIsolated(new Tile(t, n)));
+    else if (w.get(t, n) == 2 && !foundPairs) {
+      ret.unshift(new BlockPair(new Tile(t, n), new Tile(t, n)));
+      foundPairs = true;
+    } else return [];
   }
   return [ret];
 };
@@ -88,27 +82,13 @@ export const decomposeThirteenOrphans = (
 export const decomposeNineGates = (
   w: MutableCounts,
 ): readonly (readonly Block[])[] => {
-  const cond = (t: Type, n: number, wantCount: number[]) =>
-    wantCount.includes(w.get(t, n));
-  for (const t of Object.values(TYPE)) {
-    if (t == TYPE.BACK) continue;
-    if (t == TYPE.Z) continue;
-    const cond1 =
-      cond(t, 1, [3, 4]) &&
-      cond(t, 9, [3, 4]) &&
-      cond(t, 2, [1, 2]) &&
-      cond(t, 3, [1, 2]) &&
-      cond(t, 4, [1, 2]) &&
-      cond(t, 5, [1, 2]) &&
-      cond(t, 6, [1, 2]) &&
-      cond(t, 7, [1, 2]) &&
-      cond(t, 8, [1, 2]);
-    const cond2 = w.sum(t) == 14;
-    if (cond1 && cond2) {
-      return [[new BlockHand(tilesOf(w))]];
-    }
-  }
-  return [];
+  // 1112345678999 に同じ色の牌を 1 枚足した形。足す牌は 1〜9 のどれでもよい。
+  const isNineGates = [TYPE.M, TYPE.P, TYPE.S].some(
+    (t) =>
+      w.sum(t) == 14 &&
+      [3, 1, 1, 1, 1, 1, 1, 1, 3].every((min, i) => w.get(t, i + 1) >= min),
+  );
+  return isNineGates ? [[new BlockHand(tilesOf(w))]] : [];
 };
 
 /**
@@ -118,17 +98,20 @@ export const decomposeStandard = (
   w: MutableCounts,
   called: readonly Block[],
 ): readonly (readonly Block[])[] => {
-  let ret: readonly (readonly Block[])[] = [];
+  const ret: (readonly Block[])[] = [];
   for (const [t, n] of forHand()) {
     if (w.get(t, n) >= 2) {
       const tile = new Tile(t, n);
-      const heads = [[tile, tile]];
-      // OP.RED をつけないと、最後の（面子の） dec で RED が消費される。
-      // 5 が 3 枚以上あると、赤を頭に使う形と面子に使う形の両方があり、あがり牌が 5 や r5 のとき待ちの形が変わる。
-      // e.g. 55r567s は、[55s, r567s] と [5r5s, 567s] になる。r5s であがれば前者は両面、後者は単騎になる。
-      if (n == 5 && w.get(t, 0) > 0 && w.get(t, n) >= 3) {
-        heads.unshift([tile, new Tile(t, n, [OP.RED])]);
-      }
+      // 赤を含む 5 が 3 枚以上あると、赤を頭に使う形と面子に使う形の両方があり、あがり牌が 5 や r5 のとき待ちの形が変わる。
+      // e.g. 55r567s は、[5r5s, 567s] と [55s, r567s] になる。r5s であがれば前者は単騎、後者は両面になる。
+      // 2 枚だけのときは、without が最後の 5 を赤に解決するので [5, 5] だけで足りる。
+      const heads =
+        n == 5 && w.get(t, 0) > 0 && w.get(t, n) >= 3
+          ? [
+              [tile, new Tile(t, n, [OP.RED])],
+              [tile, tile],
+            ]
+          : [[tile, tile]];
       // 1. calc all cases without two pairs
       // 2. remove non five blocks
       // 3. add two pairs to the head
@@ -139,7 +122,7 @@ export const decomposeStandard = (
             .map((arr) => [new BlockPair(tiles[0], tiles[1]), ...arr]),
         ),
       );
-      ret = [...ret, ...v];
+      ret.push(...v);
     }
   }
 
@@ -167,17 +150,16 @@ export const allBlockCombinations = (
     addRedPatterns(w, TYPE.S, combinationsOfNumType(w, TYPE.S)),
     combinationsOfHonors(w),
     combinationsOfBacks(w),
-    [called.concat()],
+    [called],
   ].sort((a, b) => b.length - a.length);
   // combine all patterns
-  const ret = groups.reduce(
+  return groups.reduce<readonly (readonly Block[])[]>(
     (acc, group) =>
       group.length === 0
         ? acc // 空の配列があればそのまま acc を返す
         : acc.flatMap((p) => group.map((choice) => [...p, ...choice])),
     [[]],
   );
-  return ret;
 };
 
 /**
@@ -187,12 +169,9 @@ export const allBlockCombinations = (
 const combinationsOfBacks = (
   w: MutableCounts,
 ): readonly (readonly Block[])[] => {
-  const bt = TYPE.BACK;
-  const sum = w.get(bt, 0);
-  if (sum < 3) return [];
-  const p = new Tile(bt, 0);
-  const b = Array(Math.floor(sum / 3)).fill(new BlockThree([p, p, p]));
-  return b.length == 0 ? [] : [b];
+  if (w.back < 3) return [];
+  const p = new Tile(TYPE.BACK, 0);
+  return [Array(Math.floor(w.back / 3)).fill(new BlockThree([p, p, p]))];
 };
 
 /**
@@ -202,10 +181,10 @@ const combinationsOfHonors = (
   w: MutableCounts,
 ): readonly (readonly Block[])[] => {
   const z: Block[] = [];
-  for (const [zt, n] of forHand({ filterBy: [TYPE.Z] })) {
-    if (w.get(zt, n) == 0) continue;
-    else if (w.get(zt, n) != 3) return [];
-    const p = new Tile(zt, n);
+  for (const n of HONOR_NUMBERS) {
+    if (w.get(TYPE.Z, n) == 0) continue;
+    else if (w.get(TYPE.Z, n) != 3) return [];
+    const p = new Tile(TYPE.Z, n);
     z.push(new BlockThree([p, p, p]));
   }
   return z.length == 0 ? [] : [z];
@@ -223,12 +202,8 @@ const addRedPattern = (
   const isRed = (v: Tile) => is5Tile(v) && v.has(OP.RED);
 
   // red は 1 枚しかないので位置は 1 つに定まる。
-  let redPosition: TilePosition | null = null;
-  for (let bIdx = 0; bIdx < hand.length; bIdx++) {
-    const tIdx = hand[bIdx].tiles.findIndex(isRed);
-    if (tIdx > -1) redPosition = [bIdx, tIdx];
-  }
-  // BlockThree などの場合
+  const redPosition = findTilePositions(hand, isRed).at(0);
+  // 赤が面子に入らず余った組み合わせ。4 面子に届かないので後で捨てられる。
   if (redPosition == null) return [hand];
   const redBlock = hand[redPosition[0]];
 
@@ -262,7 +237,7 @@ const addRedPatterns = (
   hands: readonly (readonly Block[])[],
 ) => {
   if (!(w.get(t, 0) > 0 && w.get(t, 5) >= 2)) return hands;
-  return hands.map((hand) => addRedPattern(t, hand)).flat();
+  return hands.flatMap((hand) => addRedPattern(t, hand));
 };
 
 /**
@@ -279,35 +254,25 @@ export const combinationsOfNumType = (
     return combinationsOfNumType(w, t, n + 1);
   }
 
-  const ret: Block[][] = [];
-  if (n <= 7 && w.get(t, n) > 0 && w.get(t, n + 1) > 0 && w.get(t, n + 2) > 0) {
-    const runs = w.without(
-      [new Tile(t, n), new Tile(t, n + 1), new Tile(t, n + 2)],
-      (tiles) => {
-        const nested = combinationsOfNumType(w, t, n);
-        const arrs = nested.length == 0 ? [[]] : nested;
-        return arrs.map((arr) => [
-          new BlockRun([tiles[0], tiles[1], tiles[2]]),
-          ...arr,
-        ]);
-      },
-    );
-    ret.push(...runs);
-  }
-
-  if (w.get(t, n) == 3) {
-    const triples = w.without(new Array(3).fill(new Tile(t, n)), (tiles) => {
+  // tiles を 1 つの面子として抜き、残りの組み合わせそれぞれの先頭に置く。
+  // 先頭に置くのは再帰で内側から組み上がるため（111333m では先に 333m ができる）。
+  const take = (
+    tiles: readonly Tile[],
+    newBlock: new (tiles: readonly [Tile, Tile, Tile]) => Block,
+  ) =>
+    w.without(tiles, ([t1, t2, t3]) => {
+      const block = new newBlock([t1, t2, t3]);
       const nested = combinationsOfNumType(w, t, n);
-      const arrs = nested.length == 0 ? [[]] : nested;
-      // Note insert it to the head due to handling recursively, 111333m
-      // first arr will have [333m]
-      return arrs.map((arr) => [
-        new BlockThree([tiles[0], tiles[1], tiles[2]]),
-        ...arr,
-      ]);
+      return nested.length == 0
+        ? [[block]]
+        : nested.map((arr) => [block, ...arr]);
     });
-    ret.push(...triples);
-  }
+
+  const ret: (readonly Block[])[] = [];
+  const tile = new Tile(t, n);
+  if (n <= 7 && w.get(t, n + 1) > 0 && w.get(t, n + 2) > 0)
+    ret.push(...take([tile, new Tile(t, n + 1), new Tile(t, n + 2)], BlockRun));
+  if (w.get(t, n) == 3) ret.push(...take([tile, tile, tile], BlockThree));
   return ret;
 };
 
@@ -339,8 +304,7 @@ export class BlockCalculator {
     hands: readonly (readonly Block[])[],
     lastTile: Tile,
   ): readonly (readonly Block[])[] {
-    if (hands.length == 0) return [];
-    return hands.map((hand) => this.markedHand(hand, lastTile)).flat();
+    return hands.flatMap((hand) => this.markedHand(hand, lastTile));
   }
 
   /**

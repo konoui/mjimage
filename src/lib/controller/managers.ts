@@ -1,5 +1,6 @@
 import {
   Wind,
+  WindMap,
   Round,
   TYPE,
   createWindMap,
@@ -7,10 +8,9 @@ import {
   ROUND,
   prevWind,
 } from "../core/";
-import { TileCounts } from "../calculator";
+import { SCORING, TileCounts } from "../calculator";
 import { Tile, nextRound, Type } from "../core";
 export class ScoreManager {
-  private reachValue = 1000;
   private m: { [id: string]: number };
   constructor(initial: { readonly [id: string]: number }) {
     this.m = structuredClone(initial);
@@ -20,7 +20,7 @@ export class ScoreManager {
     return { ...this.m };
   }
   reach(id: string) {
-    this.m[id] -= this.reachValue;
+    this.m[id] -= SCORING.REACH_STICK;
   }
   update(
     result: { readonly [w in Wind]: number },
@@ -136,11 +136,10 @@ export function createSeededRand(seed: number): Rand {
  */
 export class Counter {
   private c: TileCounts;
-  private safeTileMap = createWindMap(
-    () => ({}) as { [tile: string]: boolean },
-  );
+  private safeTileMap: WindMap<{ [tile: string]: boolean }>;
   constructor(public disabled = false) {
     this.c = this.initial();
+    this.safeTileMap = createWindMap(() => ({}));
   }
   get(t: Tile) {
     if (t.t == TYPE.BACK) return 0;
@@ -179,8 +178,10 @@ export class Counter {
     return `${k}${n}`;
   }
 
+  /** 局の始めの状態に戻す。現物は局ごとのものなので、枚数と一緒に捨てる。 */
   reset() {
     this.c = this.initial();
+    this.safeTileMap = createWindMap(() => ({}));
   }
   private initial(): TileCounts {
     return {

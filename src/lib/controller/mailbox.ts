@@ -7,7 +7,7 @@ import {
   BlockShoKan,
   Tile,
 } from "../core";
-import { deserializeWinResult, SerializedWinResult } from "../calculator";
+import { deserializeWinResult } from "../calculator";
 import {
   ChoiceAfterCalled,
   ChoiceAfterDiscardedEvent,
@@ -129,6 +129,35 @@ export const pollReplies = (
   }
 };
 
+/** 選ばれた家のロンを状態機械に送る。target は放銃した家とその牌。 */
+const sendRon = (
+  c: Controller,
+  e: Exclude<WinChoiceEvent, ChoiceAfterDrawnEvent>,
+  target: { readonly wind: Wind; readonly tile: string }
+) => {
+  assert(e.choices.RON, "RON choice is not available");
+  c.actor.send({
+    type: "RON",
+    iam: e.wind,
+    ret: deserializeWinResult(e.choices.RON),
+    targetInfo: { wind: target.wind, tile: Tile.from(target.tile) },
+  });
+};
+
+/**
+ * ロンだけを聞いた返信から、あがる人を 1 人選ぶ。誰もいなければ undefined。
+ * 頭ハネなので、起点（立直した人・カンした人）の下家から順に見る。
+ */
+const firstRon = <E extends ChoiceForReachAcceptance | ChoiceForChanKan>(
+  c: Controller,
+  events: readonly E[],
+  from: Wind
+) =>
+  orderByTurn(
+    events.map((e) => withOfferedWin(c, e, "RON")),
+    from
+  ).find((e) => e.choices.RON !== false);
+
 /** 捨て牌に対する選択（ロン・大明槓・ポン・チー）。 */
 const afterDiscarded = (
   c: Controller,
@@ -144,16 +173,7 @@ const afterDiscarded = (
   const e = selected.events[0];
   switch (selected.type) {
     case "RON": {
-      assert(e.choices.RON, "RON choice is not available");
-      c.actor.send({
-        type: selected.type,
-        iam: e.wind,
-        ret: deserializeWinResult(e.choices.RON),
-        targetInfo: {
-          wind: e.discarterInfo.wind,
-          tile: Tile.from(e.discarterInfo.tile),
-        },
-      });
+      sendRon(c, e, e.discarterInfo);
       break;
     }
     case "DAI_KAN": {
@@ -277,57 +297,22 @@ const forReachAcceptance = (
   c: Controller,
   events: readonly ChoiceForReachAcceptance[]
 ) => {
-  // 宣言牌へのロンも頭ハネ。立直した人の下家から順に見る。
-  const selected = orderByTurn(
-    events.map((e) => withOfferedWin(c, e, "RON")),
-    events[0].reacherInfo.wind
-  ).filter((e) => e.choices.RON !== false);
-  if (selected.length == 0) {
-    const sample = events[0];
-    c.actor.send({
-      type: "REACH_ACCEPT",
-      reacherInfo: {
-        tile: Tile.from(sample.reacherInfo.tile),
-        wind: sample.reacherInfo.wind,
-      },
-    });
-    return;
-  }
-
-  const e = selected[0];
+  const { reacherInfo } = events[0];
+  const e = firstRon(c, events, reacherInfo.wind);
+  if (e != null) return sendRon(c, e, reacherInfo);
   c.actor.send({
-    type: "RON",
-    iam: e.wind,
-    ret: deserializeWinResult(e.choices.RON as SerializedWinResult),
-    targetInfo: {
-      wind: e.reacherInfo.wind,
-      tile: Tile.from(e.reacherInfo.tile),
+    type: "REACH_ACCEPT",
+    reacherInfo: {
+      tile: Tile.from(reacherInfo.tile),
+      wind: reacherInfo.wind,
     },
   });
 };
 
 /** 加槓に対する選択（チャンカン）。 */
 const forChanKan = (c: Controller, events: readonly ChoiceForChanKan[]) => {
-  // チャンカンも頭ハネ。カンした人の下家から順に見る。
-  const selected = orderByTurn(
-    events.map((e) => withOfferedWin(c, e, "RON")),
-    events[0].callerInfo.wind
-  ).filter((e) => e.choices.RON !== false);
-  if (selected.length == 0) {
-    c.actor.send({ type: "" });
-    return;
-  }
-
-  const e = selected[0];
-  assert(e.choices.RON, "RON choice is not available");
-  c.actor.send({
-    type: "RON",
-    iam: e.wind,
-    ret: deserializeWinResult(e.choices.RON),
-    quadWin: true,
-    targetInfo: {
-      wind: e.callerInfo.wind,
-      tile: Tile.from(e.callerInfo.tile),
-    },
-  });
+  const { callerInfo } = events[0];
+  const e = firstRon(c, events, callerInfo.wind);
+  if (e != null) return sendRon(c, e, callerInfo);
+  c.actor.send({ type: "" });
 };

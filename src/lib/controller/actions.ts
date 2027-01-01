@@ -64,88 +64,28 @@ export function doChi(
     remove: OP.TSUMO,
     add: [OP.HORIZONTAL],
   });
-  const blocks: BlockChi[] = [];
-  const left =
-    called.n - 2 >= 1 &&
-    hand.get(t.t, called.n - 2) > 0 &&
-    hand.get(t.t, called.n - 1) > 0;
-  if (left)
-    blocks.push(
-      new BlockChi([
-        called,
-        new Tile(t.t, called.n - 1),
-        new Tile(t.t, called.n - 2),
-      ])
-    );
-
-  const right =
-    called.n + 2 <= 9 &&
-    hand.get(t.t, called.n + 1) > 0 &&
-    hand.get(t.t, called.n + 2) > 0;
-  if (right)
-    blocks.push(
-      new BlockChi([
-        called,
-        new Tile(t.t, called.n + 1),
-        new Tile(t.t, called.n + 2),
-      ])
-    );
-
-  const center =
-    called.n - 1 >= 1 &&
-    called.n + 1 <= 9 &&
-    hand.get(t.t, called.n - 1) > 0 &&
-    hand.get(t.t, called.n + 1) > 0;
-  if (center)
-    blocks.push(
-      new BlockChi([
-        called,
-        new Tile(t.t, called.n - 1),
-        new Tile(t.t, called.n + 1),
-      ])
-    );
-
-  // 鳴いた後の手配が全て食い替え対象だとチーできない。
-  // 打6 で 333345666 はチーできない。
-  // 鳴く牌とスジの牌を削除し、手配が0になればそのブロックでは鳴けない。
-  for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i];
-    const tiles = getForbiddenDiscardTiles(b);
-    const toDec: Tile[] = [];
-    for (const t of tiles) {
-      const n = hand.get(t.t, t.n);
-      for (let j = 0; j < n; j++) toDec.push(t.clone({ remove: OP.RED }));
-    }
-
-    const ltiles = hand.dec([...toDec, b.tiles[1], b.tiles[2]]);
-    const cannotCall = hand.hands.length == 0;
-    hand.inc(ltiles);
-
-    if (cannotCall) blocks.splice(i, 1);
-  }
-
+  // 手の内から出す 2 枚を、鳴く牌からの距離で表す（両面・辺張の下側、上側、嵌張の順）。
+  const has = (n: number) => 1 <= n && n <= 9 && hand.get(t.t, n) > 0;
+  const blocks = [
+    [-1, -2],
+    [1, 2],
+    [-1, 1],
+  ]
+    .map((ds) => ds.map((d) => t.n + d))
+    .filter((ns) => ns.every(has))
+    .map(([n1, n2]) => new BlockChi([called, new Tile(t.t, n1), new Tile(t.t, n2)]))
+    // 鳴いた後の手配が全て食い替え対象だとチーできない。
+    // 打6 で 333345666 はチーできない。
+    // 手の内から出す 2 枚は食い替え対象にならないので、切れる牌がそれより多く要る。
+    .filter((b) => discardableTiles(hand, b).length > 2);
   if (blocks.length == 0) return false;
+  if (hand.get(t.t, 0) == 0) return blocks;
 
-  const blocksWith5 = blocks.filter(
-    (b) => is5Tile(b.tiles[1]) || is5Tile(b.tiles[2])
-  );
-  if (blocksWith5.length == 0) return blocks;
-
-  const blocksWithout5 = blocks.filter(
-    (b) => !is5Tile(b.tiles[1]) && !is5Tile(b.tiles[2])
-  );
-
-  // 0. if hand has red tile then get red blocks
-  // 1. if hand has non red tiles return original blocks
-  // 2. if hand has only tile red return red blocks and original block excluding blocks with 5
-  // 3. else if hand has non red tiles return original blocks
-  // 4. else if hand as red and non red tiles return original blocks and red blocks
-  const hasRed = hand.get(t.t, 0) > 0;
-  if (!hasRed) return blocks;
-  const redBlocks = hasRed ? getRedPatterns(blocksWith5) : [];
-  if (redBlocks.length > 0 && hasRed && hand.get(t.t, 5) == 1)
-    return [...blocksWithout5, ...redBlocks];
-  return [...blocks, ...redBlocks];
+  // 赤を持っていれば、5 を使う形それぞれに赤を使う形を加える。
+  // 手の内の 5 が赤 1 枚だけなら、赤を使わない形では鳴けない。
+  const redBlocks = blocks.filter(uses5).map(withRed);
+  const isOnlyRed = hand.get(t.t, 5) == 1;
+  return [...(isOnlyRed ? blocks.filter((b) => !uses5(b)) : blocks), ...redBlocks];
 }
 export function doPon(
   hand: Hand,
@@ -165,34 +105,13 @@ export function doPon(
     replace: { idx, tile: t.clone({ add: OP.HORIZONTAL }) },
   });
 
-  // if discarded tile is RED
-  if (is5Tile(t) && t.has(OP.RED)) {
-    const newBlock = base.clone({
-      replace: {
-        idx: idx,
-        tile: sample.clone({
-          add: [OP.RED, OP.HORIZONTAL],
-        }),
-      },
-    });
-    return [newBlock];
-  }
-  // if the hand has red
-  const ridx = (idx % 2) + 1;
-  if (is5Tile(t) && hand.get(t.t, 0) > 0) {
-    const red = base.clone({
-      replace: { idx: ridx, tile: sample.clone({ add: OP.RED }) },
-    });
-    // red and non red case if the hand has 3 tiles including red
-    if (hand.get(sample.t, 5) == 3) {
-      const nonRed = base.clone({
-        replace: { idx: ridx, tile: sample },
-      });
-      return [red, nonRed];
-    } else return [red];
-  }
-
-  return [base];
+  // 赤を出すかどうかを選べるのは、5 を鳴くときに手の内に赤がある場合だけ。
+  if (!is5Tile(t) || t.has(OP.RED) || hand.get(t.t, 0) == 0) return [base];
+  const red = base.clone({
+    replace: { idx: (idx % 2) + 1, tile: sample.clone({ add: OP.RED }) },
+  });
+  // 手の内に 5 が 3 枚あれば、赤を残して鳴くこともできる。
+  return hand.get(t.t, 5) == 3 ? [red, base] : [red];
 }
 export function doReach(hand: Hand): false | readonly TileAnalysis[] {
   if (hand.reached) return false;
@@ -209,11 +128,10 @@ export function doDiscard(hand: Hand, called?: BlockChi | BlockPon): readonly Ti
   if (called instanceof BlockPon) {
     return handTiles.filter((v) => !v.equals(called.tiles[0]));
   }
-  const tiles = getForbiddenDiscardTiles(called);
-  const ret = handTiles.filter((v) => !tiles.some((t) => v.equals(t)));
+  const ret = discardableTiles(hand, called);
   assert(
     ret.length > 0,
-    `[bug] no tiles to discard. hand: ${hand}, forbidden tiles: ${tiles}, block-chi: ${called}`
+    `[bug] no tiles to discard. hand: ${hand}, block-chi: ${called}`
   );
   return ret;
 }
@@ -230,37 +148,24 @@ export function doDaiKan(
   if (hand.get(sample.t, sample.n) != 3) return false;
 
   const idx = getCallBlockIndex(iam, discardedBy, BLOCK.DAI_KAN);
-  const base = new BlockDaiKan([sample, sample, sample, sample]).clone({
-    replace: { idx, tile: sample.clone({ add: OP.HORIZONTAL }) },
+  const block = new BlockDaiKan([sample, sample, sample, sample]).clone({
+    replace: {
+      idx,
+      tile: sample.clone({
+        add: t.has(OP.RED) ? [OP.HORIZONTAL, OP.RED] : OP.HORIZONTAL,
+      }),
+    },
   });
+  if (!is5Tile(t) || t.has(OP.RED)) return block;
 
-  let block = base;
-  // 捨て牌が red ならその idx を red にする
-  if (is5Tile(t) && t.has(OP.RED)) {
-    block = base.clone({
-      replace: {
-        idx: idx,
-        tile: sample.clone({ add: [OP.HORIZONTAL, OP.RED] }),
-      },
-    });
-  }
-  // 捨て牌が non red なら鳴いた位置からずらして red にする
-  else if (is5Tile(t) && !t.has(OP.RED)) {
-    assert(
-      hand.get(t.t, 0) > 0,
-      `[bug] hand does not have red tile to daikan: ${hand.toString()}`
-    );
-    const ridx = (idx % 3) + 1;
-    block = base.clone({
-      replace: { idx: ridx, tile: sample.clone({ add: OP.RED }) },
-    });
-  }
-
+  // 5 は 4 枚すべてが揃うので、捨て牌が赤でなければ手の内の 3 枚に赤がある。
   assert(
-    block.tiles.filter((t) => t.has(OP.HORIZONTAL)).length == 1,
-    `[bug] daikan has unexpected horizontal operators: ${block.toString()}`
+    hand.get(t.t, 0) > 0,
+    `[bug] hand does not have red tile to daikan: ${hand.toString()}`
   );
-  return block;
+  return block.clone({
+    replace: { idx: (idx % 3) + 1, tile: sample.clone({ add: OP.RED }) },
+  });
 }
 export function doAnKan(hand: Hand): false | BlockAnKan[] {
   if (hand.reached) return false; // FIXME 待ち変更がなければできる
@@ -273,13 +178,7 @@ export function doAnKan(hand: Hand): false | BlockAnKan[] {
       blocks.push(new BlockAnKan(tiles));
     }
   }
-  if (blocks.length == 0) return false;
-  for (const b of blocks)
-    assert(
-      b.tiles.filter((t) => t.has(OP.HORIZONTAL)).length == 0,
-      `[bug] ankan has horizontal op: ${b.toString()}`
-    );
-  return blocks;
+  return blocks.length == 0 ? false : blocks;
 }
 export function doShoKan(hand: Hand): false | BlockShoKan[] {
   if (hand.reached) return false;
@@ -308,24 +207,19 @@ export function doShoKan(hand: Hand): false | BlockShoKan[] {
     );
   return blocks;
 }
-/**
- * 赤なしのチーブロックを赤ありのチーブロックにして返す。
- */
-function getRedPatterns(blocksWith5: readonly BlockChi[]): readonly BlockChi[] {
-  if (blocksWith5.length == 0) return [];
-  return blocksWith5
-    .map((b) => {
-      if (is5Tile(b.tiles[1])) {
-        const rt = b.tiles[1].clone({ add: OP.RED });
-        const n = b.clone({ replace: { idx: 1, tile: rt } });
-        return n;
-      } else if (is5Tile(b.tiles[2])) {
-        const rt = b.tiles[2].clone({ add: OP.RED });
-        const n = b.clone({ replace: { idx: 2, tile: rt } });
-        return n;
-      }
-    })
-    .filter((b) => b != null);
+/** 手の内から 5 を出すチーか。 */
+const uses5 = (b: BlockChi) => is5Tile(b.tiles[1]) || is5Tile(b.tiles[2]);
+
+/** 手の内から出す 5 を赤にしたチーブロックを返す。 */
+const withRed = (b: BlockChi) => {
+  const idx = is5Tile(b.tiles[1]) ? 1 : 2;
+  return b.clone({ replace: { idx, tile: b.tiles[idx].clone({ add: OP.RED }) } });
+};
+
+/** 手の内の牌のうち、チーした後に切れる（食い替えにならない）ものを返す。 */
+function discardableTiles(hand: Hand, b: BlockChi): readonly Tile[] {
+  const forbidden = getForbiddenDiscardTiles(b);
+  return hand.hands.filter((v) => !forbidden.some((t) => v.equals(t)));
 }
 
 /**
