@@ -1,6 +1,6 @@
 {
     "name": "@konoui/mjimage",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "description": "Generates Mahjong tiles in SVG format.",
     "author": "konoui",
     "license": "MIT",
@@ -45,6 +45,7 @@
         "./package.json": "./package.json"
     },
     "devDependencies": {
+        "@microsoft/api-extractor": "^7.61.3",
         "@types/node": "^24.1.0",
         "@types/yargs": "^17.0.33",
         "svg-sprite": "^2.0.2",

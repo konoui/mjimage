@@ -10,7 +10,7 @@ export default defineConfig({
   },
   plugins: [
     dts({
-      rollupTypes: true,
+      bundleTypes: true,
       afterBuild: () => {
         // https://github.com/qmhc/vite-plugin-dts/issues/267
         copyFileSync("dist/index.d.ts", "dist/index.d.cts");
